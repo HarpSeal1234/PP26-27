@@ -27,13 +27,14 @@ public class Auto extends OpMode {
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
-    private final Pose gp1_start = p.of(10,15,270);
-    private final Pose gp1_end = p.of(10,6.5,270);
+    private final Pose gp1_start = p.of(9.2,15,270);
+    private final Pose gp1_end = p.of(9.2,12.3,270);
     private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
-    private final Pose gp2_start = p.of(27,47,180);
-    private final Pose gp2_end = p.of(14,47,180);
+    private final Pose gp2_start = p.of(25,47,180);
+    private final Pose gp2_end = p.of(13.2,47,180);
+    private final Pose gp2_end2 = p.of(18,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
     private final Pose shoot_pose_3 = p.of(60,10,90);
     private final Pose park = p.of(48, 48, 90);
@@ -47,7 +48,7 @@ public class Auto extends OpMode {
         return Paths
                 .line(gp1_start,gp1_end)
                 .constant(gp1_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.25));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
     }
     public Path shoot2(){
         return Paths
@@ -65,30 +66,37 @@ public class Auto extends OpMode {
         return Paths
                 .line(gp2_start,gp2_end)
                 .constant(gp2_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.25));
+    }
+    public Path gp2_2(){
+        return Paths
+                .line(gp2_end,gp2_end2)
+                .constant(gp2_end2)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.4));
     }
     public Path shoot3(){
         return Paths
-                .curve(gp2_end,shoot_pose_3_cp,shoot_pose_3)
-                .linear(gp2_end,shoot_pose_3)
+                .curve(gp2_end2,shoot_pose_3_cp,shoot_pose_3)
+                .linear(gp2_end2,shoot_pose_3)
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
     private Command autoRoutine() {
         return sequential(
-                parallel(shooterCommands.spinUp(1000,1200)),
+                parallel(shooterCommands.spinUp(1050,1280)),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
-                shooterCommands.wait(0.2),
+                shooterCommands.wait(0.4),
                 follow(follower, shoot2()),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 shooterCommands.lowerFlower(),
                 parallel(follow(follower, gp2_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp2()),
-                shooterCommands.wait(0.2),
+                shooterCommands.wait(0.6),
+                follow(follower,gp2_2()),
                 follow(follower, shoot3()),
                 shooterCommands.shoot()
         );
