@@ -42,16 +42,18 @@ public class Auto extends OpMode {
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
-    private final Pose gp1_start = p.of(10,15,270);
-    private final Pose gp1_end = p.of(10,6.5,270);
+    private final Pose gp1_start = p.of(9.2,15,270);
+    private final Pose gp1_end = p.of(9.2,12.3,270);
     private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
-    private final Pose gp2_start = p.of(27,47,180);
-    private final Pose gp2_end = p.of(14,47,180);
+    private final Pose gp2_start = p.of(25,47,180);
+    private final Pose gp2_end = p.of(13.2,47,180);
+    private final Pose gp2_end2 = p.of(18,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
     private final Pose shoot_pose_3 = p.of(60,10,90);
     private final Pose park = p.of(48, 48, 90);
+
     public Path gp1_curve() {
         return Paths
                 .curve(startPose, gp1_cp, gp1_start)
