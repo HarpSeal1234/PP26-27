@@ -90,7 +90,7 @@ public class Auto extends OpMode {
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
-    private Command aimAndShoot(boolean openingShot) {
+    private Command aimAndShoot() {
         ElapsedTime aimTimer = new ElapsedTime();
         ElapsedTime settleTimer = new ElapsedTime();
         ElapsedTime spinUpTimer = new ElapsedTime();
@@ -106,12 +106,9 @@ public class Auto extends OpMode {
                             shotCluster = "";
                             aimTimer.reset();
                             settleTimer.reset();
-                            shotStatus = openingShot ? "Preparing preset opening shot" : "Aiming and measuring distance";
+                            shotStatus = "Aiming and measuring distance";
                         })
                         .setDone(() -> {
-                            if (openingShot) {
-                                return true;
-                            }
                             if (!hasAlignedDistance() || !aimStatus.clusterName.equals(shotCluster)) {
                                 settleTimer.reset();
                                 shotCluster = hasAlignedDistance() ? aimStatus.clusterName : "";
@@ -122,26 +119,20 @@ public class Auto extends OpMode {
                 Command.build()
                         .setStart(() -> {
                             spinUpTimer.reset();
-                            if (openingShot) {
-                                setFlywheelTargets(1000, 1200);
-                                shotStatus = "Opening shot: waiting for flywheel speed";
-                            } else if (isShotTargetAligned() && settleTimer.seconds() >= AIM_SETTLE_SECONDS) {
+                            if (isShotTargetAligned() && settleTimer.seconds() >= AIM_SETTLE_SECONDS) {
                                 setShotSpeed(aimStatus.distanceIn);
                                 shotStatus = "Waiting for flywheel speed";
                             }
                         })
-                        .setDone(() -> (openingShot ? flywheelsAtSpeed()
-                                : shotDistanceIn == 0 || isDistanceShotReady())
+                        .setDone(() -> shotDistanceIn == 0 || isDistanceShotReady()
                                 || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
                 Command.build()
                         .setStart(() -> {
-                            feeding = openingShot ? flywheelsAtSpeed() : isDistanceShotReady();
+                            feeding = isDistanceShotReady();
                             if (feeding) {
                                 shooter.shoot();
                                 feedTimer.reset();
-                                shotStatus = openingShot ? "Feeding opening shot" : "Feeding";
-                            } else if (openingShot) {
-                                shotStatus = "Opening shot skipped: flywheel speed timeout";
+                                shotStatus = "Feeding";
                             } else if (shotDistanceIn > 0) {
                                 shotStatus = "Shot skipped: alignment or flywheel speed timeout";
                             } else {
@@ -153,10 +144,9 @@ public class Auto extends OpMode {
                         .setStart(() -> {
                             stopIntakes();
                             if (feeding) {
-                                shotStatus = openingShot ? "Opening shot complete" : "Feed complete";
+                                shotStatus = "Feed complete";
                                 feeding = false;
                             }
-                            autoAimEnabled = true;
                         })
                         .setDone(() -> true)
         );
@@ -207,18 +197,32 @@ public class Auto extends OpMode {
 
     private Command autoRoutine() {
         return sequential(
-                aimAndShoot(true),
+                Command.build().setDone(this::flywheelsAtSpeed),
+                Command.build()
+                        .setStart(() -> {
+                            shooter.shoot();
+                            shotStatus = "Feeding opening shot";
+                        })
+                        .setDone(() -> true),
+                shooterCommands.wait(1.0),
+                Command.build()
+                        .setStart(() -> {
+                            stopIntakes();
+                            autoAimEnabled = true;
+                            shotStatus = "Opening shot complete";
+                        })
+                        .setDone(() -> true),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
                 shooterCommands.wait(0.2),
                 follow(follower, shoot2()),
-                aimAndShoot(false),
+                aimAndShoot(),
                 shooterCommands.lowerFlower(),
                 parallel(follow(follower, gp2_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp2()),
                 shooterCommands.wait(0.2),
                 follow(follower, shoot3()),
-                aimAndShoot(false),
+                aimAndShoot(),
                 shooterCommands.stopFlywheels()
         );
     }
@@ -249,6 +253,8 @@ public class Auto extends OpMode {
     public void start() {
         aimController.setAllianceTarget(allianceTarget);
         autoAimEnabled = false;
+        setFlywheelTargets(1000, 1200);
+        shotStatus = "Opening shot: waiting for flywheel speed";
         schedule(autoRoutine());
     }
     @Override
