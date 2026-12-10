@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
-import static com.pedropathing.api.Paths.*;
 
 import com.pedropathing.ivy.Scheduler;
 
@@ -16,14 +15,30 @@ import static com.pedropathing.ivy.groups.Groups.parallel;
 import static com.pedropathing.ivy.groups.Groups.sequential;
 import static com.pedropathing.ivy.pedro.PedroCommands.follow;
 
-import androidx.appcompat.widget.LinearLayoutCompat;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 
 import com.pedropathing.paths.Path;
 @Autonomous(name = "Auto Path",group = "Autonomous")
 public class Auto extends OpMode {
+    private static final double AIM_TIMEOUT_SECONDS = 1.0;
+    private static final double AIM_SETTLE_SECONDS = 0.1;
+    private static final double SPIN_UP_TIMEOUT_SECONDS = 1.5;
+    private static final double FEED_SECONDS = 1.0;
+
     private Follower follower;
     private Shooter shooter;
     private ShooterCommands shooterCommands;
+    private TurretAimController aimController;
+    private TurretAimController.AimStatus aimStatus;
+    private TurretAimController.AllianceTarget allianceTarget =
+            TurretAimController.AllianceTarget.RED_HIVES;
+    private String shotStatus = "Waiting for first shot";
+    private boolean feeding;
+    private double shotDistanceIn;
+    private double mainTargetVelocity;
+    private double topTargetVelocity;
+    private String shotCluster = "";
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
@@ -74,23 +89,118 @@ public class Auto extends OpMode {
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
+    private Command aimAndShoot() {
+        ElapsedTime aimTimer = new ElapsedTime();
+        ElapsedTime settleTimer = new ElapsedTime();
+        ElapsedTime spinUpTimer = new ElapsedTime();
+        ElapsedTime feedTimer = new ElapsedTime();
+
+        return sequential(
+                Command.build()
+                        .setStart(() -> {
+                            stopIntakes();
+                            shotDistanceIn = 0;
+                            mainTargetVelocity = 0;
+                            topTargetVelocity = 0;
+                            shotCluster = "";
+                            aimTimer.reset();
+                            settleTimer.reset();
+                            shotStatus = "Aiming and measuring distance";
+                        })
+                        .setDone(() -> {
+                            if (!hasAlignedDistance() || !aimStatus.clusterName.equals(shotCluster)) {
+                                settleTimer.reset();
+                                shotCluster = hasAlignedDistance() ? aimStatus.clusterName : "";
+                            }
+                            return settleTimer.seconds() >= AIM_SETTLE_SECONDS
+                                    || aimTimer.seconds() >= AIM_TIMEOUT_SECONDS;
+                        }),
+                Command.build()
+                        .setStart(() -> {
+                            if (isShotTargetAligned() && settleTimer.seconds() >= AIM_SETTLE_SECONDS) {
+                                setShotSpeed(aimStatus.distanceIn);
+                                spinUpTimer.reset();
+                                shotStatus = "Waiting for flywheel speed";
+                            } else {
+                                shotStatus = "Shot skipped: aim or distance unavailable";
+                            }
+                        })
+                        .setDone(() -> shotDistanceIn == 0
+                                || (isShotTargetAligned() && flywheelsAtSpeed())
+                                || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
+                Command.build()
+                        .setStart(() -> {
+                            feeding = shotDistanceIn > 0 && isShotTargetAligned() && flywheelsAtSpeed();
+                            if (feeding) {
+                                shooter.shoot();
+                                feedTimer.reset();
+                                shotStatus = "Feeding";
+                            } else if (shotDistanceIn > 0) {
+                                shotStatus = "Shot skipped: alignment or flywheel speed timeout";
+                            }
+                        })
+                        .setDone(() -> !feeding || feedTimer.seconds() >= FEED_SECONDS),
+                Command.build()
+                        .setStart(() -> {
+                            stopIntakes();
+                            if (feeding) {
+                                shotStatus = "Feed complete";
+                                feeding = false;
+                            }
+                        })
+                        .setDone(() -> true)
+        );
+    }
+
+    private boolean hasAlignedDistance() {
+        return aimStatus != null && aimStatus.connected && aimStatus.hasTarget && aimStatus.aligned
+                && Double.isFinite(aimStatus.distanceIn) && aimStatus.distanceIn > 0;
+    }
+
+    private boolean isShotTargetAligned() {
+        return hasAlignedDistance() && aimStatus.clusterName.equals(shotCluster);
+    }
+
+    private void setShotSpeed(double distanceIn) {
+        shotDistanceIn = distanceIn;
+        double mainRpm = Range.clip(
+                RobotConstants.BASE_SHOOTER_RPM + RobotConstants.SHOOTER_RPM_PER_INCH * distanceIn,
+                RobotConstants.MIN_SHOOTER_RPM, RobotConstants.MAX_SHOOTER_RPM);
+        double topRpm = mainRpm * RobotConstants.TOP_ROLLER_RPM_RATIO
+                + RobotConstants.TOP_ROLLER_RPM_OFFSET;
+        mainTargetVelocity = mainRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
+        topTargetVelocity = topRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
+        shooter.setMainVelocity(mainTargetVelocity);
+        shooter.setTopVelocity(topTargetVelocity);
+    }
+
+    private boolean flywheelsAtSpeed() {
+        double tolerance = RobotConstants.SHOOTER_RPM_TOLERANCE
+                * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
+        return Math.abs(shooter.shooterMain.getVelocity() - mainTargetVelocity) <= tolerance
+                && Math.abs(shooter.shooterTop.getVelocity() - topTargetVelocity) <= tolerance;
+    }
+
+    private void stopIntakes() {
+        shooter.intake1.setPower(0);
+        shooter.intake2.setPower(0);
+    }
+
     private Command autoRoutine() {
         return sequential(
-                parallel(shooterCommands.spinUp(1000,1200)),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
+                aimAndShoot(),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
                 shooterCommands.wait(0.2),
                 follow(follower, shoot2()),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
+                aimAndShoot(),
                 shooterCommands.lowerFlower(),
                 parallel(follow(follower, gp2_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp2()),
                 shooterCommands.wait(0.2),
                 follow(follower, shoot3()),
-                shooterCommands.shoot()
+                aimAndShoot(),
+                shooterCommands.stopFlywheels()
         );
     }
     @Override
@@ -102,14 +212,50 @@ public class Auto extends OpMode {
 
         shooter = new Shooter(hardwareMap);
         shooterCommands = new ShooterCommands(shooter);
+        aimController = new TurretAimController(hardwareMap, allianceTarget);
+    }
+
+    @Override
+    public void init_loop() {
+        if (gamepad1.dpad_left) {
+            allianceTarget = TurretAimController.AllianceTarget.RED_HIVES;
+        } else if (gamepad1.dpad_right) {
+            allianceTarget = TurretAimController.AllianceTarget.BLUE_HIVES;
+        }
+        telemetry.addData("Aim alliance (D-pad left RED / right BLUE)", allianceTarget);
+        telemetry.update();
     }
     @Override
     public void start() {
+        aimController.setAllianceTarget(allianceTarget);
+        aimController.start();
         schedule(autoRoutine());
     }
     @Override
     public void loop() {
         follower.update();
+        aimStatus = aimController.update();
         Scheduler.execute();
+
+        telemetry.addData("Aim alliance", allianceTarget);
+        telemetry.addData("Aim status", aimStatus.statusText);
+        telemetry.addData("Limelight connected", aimStatus.connected);
+        telemetry.addData("Target", aimStatus.clusterName);
+        telemetry.addData("Target TX", aimStatus.centerTxDeg);
+        telemetry.addData("Camera to hive (in)", "%.1f", aimStatus.distanceIn);
+        telemetry.addData("Shot distance (in)", "%.1f", shotDistanceIn);
+        telemetry.addData("Main flywheel (ticks/s)", "%.0f / %.0f",
+                shooter.shooterMain.getVelocity(), mainTargetVelocity);
+        telemetry.addData("Top flywheel (ticks/s)", "%.0f / %.0f",
+                shooter.shooterTop.getVelocity(), topTargetVelocity);
+        telemetry.addData("Shot status", shotStatus);
+        telemetry.update();
+    }
+
+    @Override
+    public void stop() {
+        aimController.stop();
+        stopIntakes();
+        shooter.stopFlywheels();
     }
 }
