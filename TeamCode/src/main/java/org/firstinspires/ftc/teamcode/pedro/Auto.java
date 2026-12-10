@@ -35,6 +35,7 @@ public class Auto extends OpMode {
             TurretAimController.AllianceTarget.RED_HIVES;
     private String shotStatus = "Waiting for first shot";
     private boolean feeding;
+    private boolean usingOpeningFallback;
     private double shotDistanceIn;
     private double mainTargetVelocity;
     private double topTargetVelocity;
@@ -89,7 +90,7 @@ public class Auto extends OpMode {
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
-    private Command aimAndShoot() {
+    private Command aimAndShoot(boolean openingShot) {
         ElapsedTime aimTimer = new ElapsedTime();
         ElapsedTime settleTimer = new ElapsedTime();
         ElapsedTime spinUpTimer = new ElapsedTime();
@@ -122,7 +123,7 @@ public class Auto extends OpMode {
                                 spinUpTimer.reset();
                                 shotStatus = "Waiting for flywheel speed";
                             } else {
-                                shotStatus = "Shot skipped: aim or distance unavailable";
+                                shotStatus = "Aim or distance unavailable";
                             }
                         })
                         .setDone(() -> shotDistanceIn == 0
@@ -130,13 +131,30 @@ public class Auto extends OpMode {
                                 || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
                 Command.build()
                         .setStart(() -> {
-                            feeding = shotDistanceIn > 0 && isShotTargetAligned() && flywheelsAtSpeed();
+                            if (openingShot && !isDistanceShotReady()) {
+                                usingOpeningFallback = true;
+                                aimController.centerTurret();
+                                shotDistanceIn = 0;
+                                setFlywheelTargets(1000, 1200);
+                                spinUpTimer.reset();
+                                shotStatus = "Opening fallback: waiting for flywheel speed";
+                            }
+                        })
+                        .setDone(() -> !usingOpeningFallback || flywheelsAtSpeed()
+                                || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
+                Command.build()
+                        .setStart(() -> {
+                            feeding = usingOpeningFallback ? flywheelsAtSpeed() : isDistanceShotReady();
                             if (feeding) {
                                 shooter.shoot();
                                 feedTimer.reset();
-                                shotStatus = "Feeding";
+                                shotStatus = usingOpeningFallback ? "Feeding opening fallback" : "Feeding";
+                            } else if (usingOpeningFallback) {
+                                shotStatus = "Opening fallback skipped: flywheel speed timeout";
                             } else if (shotDistanceIn > 0) {
                                 shotStatus = "Shot skipped: alignment or flywheel speed timeout";
+                            } else {
+                                shotStatus = "Shot skipped: aim or distance unavailable";
                             }
                         })
                         .setDone(() -> !feeding || feedTimer.seconds() >= FEED_SECONDS),
@@ -144,9 +162,10 @@ public class Auto extends OpMode {
                         .setStart(() -> {
                             stopIntakes();
                             if (feeding) {
-                                shotStatus = "Feed complete";
+                                shotStatus = usingOpeningFallback ? "Opening fallback complete" : "Feed complete";
                                 feeding = false;
                             }
+                            usingOpeningFallback = false;
                         })
                         .setDone(() -> true)
         );
@@ -168,8 +187,17 @@ public class Auto extends OpMode {
                 RobotConstants.MIN_SHOOTER_RPM, RobotConstants.MAX_SHOOTER_RPM);
         double topRpm = mainRpm * RobotConstants.TOP_ROLLER_RPM_RATIO
                 + RobotConstants.TOP_ROLLER_RPM_OFFSET;
-        mainTargetVelocity = mainRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
-        topTargetVelocity = topRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
+        setFlywheelTargets(mainRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0,
+                topRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0);
+    }
+
+    private boolean isDistanceShotReady() {
+        return shotDistanceIn > 0 && isShotTargetAligned() && flywheelsAtSpeed();
+    }
+
+    private void setFlywheelTargets(double mainVelocity, double topVelocity) {
+        mainTargetVelocity = mainVelocity;
+        topTargetVelocity = topVelocity;
         shooter.setMainVelocity(mainTargetVelocity);
         shooter.setTopVelocity(topTargetVelocity);
     }
@@ -188,18 +216,18 @@ public class Auto extends OpMode {
 
     private Command autoRoutine() {
         return sequential(
-                aimAndShoot(),
+                aimAndShoot(true),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
                 shooterCommands.wait(0.2),
                 follow(follower, shoot2()),
-                aimAndShoot(),
+                aimAndShoot(false),
                 shooterCommands.lowerFlower(),
                 parallel(follow(follower, gp2_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp2()),
                 shooterCommands.wait(0.2),
                 follow(follower, shoot3()),
-                aimAndShoot(),
+                aimAndShoot(false),
                 shooterCommands.stopFlywheels()
         );
     }
@@ -213,6 +241,7 @@ public class Auto extends OpMode {
         shooter = new Shooter(hardwareMap);
         shooterCommands = new ShooterCommands(shooter);
         aimController = new TurretAimController(hardwareMap, allianceTarget);
+        aimController.start();
     }
 
     @Override
@@ -228,13 +257,14 @@ public class Auto extends OpMode {
     @Override
     public void start() {
         aimController.setAllianceTarget(allianceTarget);
-        aimController.start();
         schedule(autoRoutine());
     }
     @Override
     public void loop() {
         follower.update();
-        aimStatus = aimController.update();
+        if (!usingOpeningFallback) {
+            aimStatus = aimController.update();
+        }
         Scheduler.execute();
 
         telemetry.addData("Aim alliance", allianceTarget);

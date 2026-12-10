@@ -39,7 +39,7 @@ public final class RobotConstants {
 
     // Turret PD Control & Update Timing
     public static final double TURN_SIGN = 1.0;
-    public static final double AIM_KP = 0.12;
+    public static final double AIM_KP = 0.16;
     public static final double AIM_KD = 0.04;
     public static final double MAX_STEP_PER_UPDATE = 0.008;
     public static final long SERVO_UPDATE_INTERVAL_MS = 40;
