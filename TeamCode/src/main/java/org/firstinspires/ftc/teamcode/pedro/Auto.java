@@ -35,6 +35,7 @@ public class Auto extends OpMode {
             TurretAimController.AllianceTarget.RED_HIVES;
     private String shotStatus = "Waiting for first shot";
     private boolean feeding;
+    private boolean autoAimEnabled;
     private double shotDistanceIn;
     private double mainTargetVelocity;
     private double topTargetVelocity;
@@ -119,26 +120,25 @@ public class Auto extends OpMode {
                         }),
                 Command.build()
                         .setStart(() -> {
+                            spinUpTimer.reset();
                             if (isShotTargetAligned() && settleTimer.seconds() >= AIM_SETTLE_SECONDS) {
                                 setShotSpeed(aimStatus.distanceIn);
-                                spinUpTimer.reset();
                                 shotStatus = "Waiting for flywheel speed";
-                            } else {
-                                shotStatus = "Shot skipped: aim or distance unavailable";
                             }
                         })
-                        .setDone(() -> shotDistanceIn == 0
-                                || (isShotTargetAligned() && flywheelsAtSpeed())
+                        .setDone(() -> shotDistanceIn == 0 || isDistanceShotReady()
                                 || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
                 Command.build()
                         .setStart(() -> {
-                            feeding = shotDistanceIn > 0 && isShotTargetAligned() && flywheelsAtSpeed();
+                            feeding = isDistanceShotReady();
                             if (feeding) {
                                 shooter.shoot();
                                 feedTimer.reset();
                                 shotStatus = "Feeding";
                             } else if (shotDistanceIn > 0) {
                                 shotStatus = "Shot skipped: alignment or flywheel speed timeout";
+                            } else {
+                                shotStatus = "Shot skipped: aim or distance unavailable";
                             }
                         })
                         .setDone(() -> !feeding || feedTimer.seconds() >= FEED_SECONDS),
@@ -170,8 +170,17 @@ public class Auto extends OpMode {
                 RobotConstants.MIN_SHOOTER_RPM, RobotConstants.MAX_SHOOTER_RPM);
         double topRpm = mainRpm * RobotConstants.TOP_ROLLER_RPM_RATIO
                 + RobotConstants.TOP_ROLLER_RPM_OFFSET;
-        mainTargetVelocity = mainRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
-        topTargetVelocity = topRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0;
+        setFlywheelTargets(mainRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0,
+                topRpm * RobotConstants.SHOOTER_TICKS_PER_REV / 60.0);
+    }
+
+    private boolean isDistanceShotReady() {
+        return shotDistanceIn > 0 && isShotTargetAligned() && flywheelsAtSpeed();
+    }
+
+    private void setFlywheelTargets(double mainVelocity, double topVelocity) {
+        mainTargetVelocity = mainVelocity;
+        topTargetVelocity = topVelocity;
         shooter.setMainVelocity(mainTargetVelocity);
         shooter.setTopVelocity(topTargetVelocity);
     }
@@ -190,7 +199,21 @@ public class Auto extends OpMode {
 
     private Command autoRoutine() {
         return sequential(
-                aimAndShoot(),
+                Command.build().setDone(this::flywheelsAtSpeed),
+                Command.build()
+                        .setStart(() -> {
+                            shooter.shoot();
+                            shotStatus = "Feeding opening shot";
+                        })
+                        .setDone(() -> true),
+                shooterCommands.wait(1.0),
+                Command.build()
+                        .setStart(() -> {
+                            stopIntakes();
+                            autoAimEnabled = true;
+                            shotStatus = "Opening shot complete";
+                        })
+                        .setDone(() -> true),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
                 shooterCommands.wait(0.2),
@@ -215,6 +238,7 @@ public class Auto extends OpMode {
         shooter = new Shooter(hardwareMap);
         shooterCommands = new ShooterCommands(shooter);
         aimController = new TurretAimController(hardwareMap, allianceTarget);
+        aimController.start();
     }
 
     @Override
@@ -230,21 +254,29 @@ public class Auto extends OpMode {
     @Override
     public void start() {
         aimController.setAllianceTarget(allianceTarget);
-        aimController.start();
+        autoAimEnabled = false;
+        setFlywheelTargets(1000, 1200);
+        shotStatus = "Opening shot: waiting for flywheel speed";
         schedule(autoRoutine());
     }
     @Override
     public void loop() {
         follower.update();
-        aimStatus = aimController.update();
+        if (autoAimEnabled) {
+            aimStatus = aimController.update();
+        }
         Scheduler.execute();
 
         telemetry.addData("Aim alliance", allianceTarget);
-        telemetry.addData("Aim status", aimStatus.statusText);
-        telemetry.addData("Limelight connected", aimStatus.connected);
-        telemetry.addData("Target", aimStatus.clusterName);
-        telemetry.addData("Target TX", aimStatus.centerTxDeg);
-        telemetry.addData("Camera to hive (in)", "%.1f", aimStatus.distanceIn);
+        if (aimStatus == null) {
+            telemetry.addData("Aim status", "Preset opening position");
+        } else {
+            telemetry.addData("Aim status", aimStatus.statusText);
+            telemetry.addData("Limelight connected", aimStatus.connected);
+            telemetry.addData("Target", aimStatus.clusterName);
+            telemetry.addData("Target TX", aimStatus.centerTxDeg);
+            telemetry.addData("Camera to hive (in)", "%.1f", aimStatus.distanceIn);
+        }
         telemetry.addData("Shot distance (in)", "%.1f", shotDistanceIn);
         telemetry.addData("Main flywheel (ticks/s)", "%.0f / %.0f",
                 shooter.shooterMain.getVelocity(), mainTargetVelocity);
