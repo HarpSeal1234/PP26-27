@@ -35,7 +35,7 @@ public class Auto extends OpMode {
             TurretAimController.AllianceTarget.RED_HIVES;
     private String shotStatus = "Waiting for first shot";
     private boolean feeding;
-    private boolean usingOpeningFallback;
+    private boolean autoAimEnabled;
     private double shotDistanceIn;
     private double mainTargetVelocity;
     private double topTargetVelocity;
@@ -106,9 +106,12 @@ public class Auto extends OpMode {
                             shotCluster = "";
                             aimTimer.reset();
                             settleTimer.reset();
-                            shotStatus = "Aiming and measuring distance";
+                            shotStatus = openingShot ? "Preparing preset opening shot" : "Aiming and measuring distance";
                         })
                         .setDone(() -> {
+                            if (openingShot) {
+                                return true;
+                            }
                             if (!hasAlignedDistance() || !aimStatus.clusterName.equals(shotCluster)) {
                                 settleTimer.reset();
                                 shotCluster = hasAlignedDistance() ? aimStatus.clusterName : "";
@@ -118,39 +121,27 @@ public class Auto extends OpMode {
                         }),
                 Command.build()
                         .setStart(() -> {
-                            if (isShotTargetAligned() && settleTimer.seconds() >= AIM_SETTLE_SECONDS) {
-                                setShotSpeed(aimStatus.distanceIn);
-                                spinUpTimer.reset();
-                                shotStatus = "Waiting for flywheel speed";
-                            } else {
-                                shotStatus = "Aim or distance unavailable";
-                            }
-                        })
-                        .setDone(() -> shotDistanceIn == 0
-                                || (isShotTargetAligned() && flywheelsAtSpeed())
-                                || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
-                Command.build()
-                        .setStart(() -> {
-                            if (openingShot && !isDistanceShotReady()) {
-                                usingOpeningFallback = true;
-                                aimController.centerTurret();
-                                shotDistanceIn = 0;
+                            spinUpTimer.reset();
+                            if (openingShot) {
                                 setFlywheelTargets(1000, 1200);
-                                spinUpTimer.reset();
-                                shotStatus = "Opening fallback: waiting for flywheel speed";
+                                shotStatus = "Opening shot: waiting for flywheel speed";
+                            } else if (isShotTargetAligned() && settleTimer.seconds() >= AIM_SETTLE_SECONDS) {
+                                setShotSpeed(aimStatus.distanceIn);
+                                shotStatus = "Waiting for flywheel speed";
                             }
                         })
-                        .setDone(() -> !usingOpeningFallback || flywheelsAtSpeed()
+                        .setDone(() -> (openingShot ? flywheelsAtSpeed()
+                                : shotDistanceIn == 0 || isDistanceShotReady())
                                 || spinUpTimer.seconds() >= SPIN_UP_TIMEOUT_SECONDS),
                 Command.build()
                         .setStart(() -> {
-                            feeding = usingOpeningFallback ? flywheelsAtSpeed() : isDistanceShotReady();
+                            feeding = openingShot ? flywheelsAtSpeed() : isDistanceShotReady();
                             if (feeding) {
                                 shooter.shoot();
                                 feedTimer.reset();
-                                shotStatus = usingOpeningFallback ? "Feeding opening fallback" : "Feeding";
-                            } else if (usingOpeningFallback) {
-                                shotStatus = "Opening fallback skipped: flywheel speed timeout";
+                                shotStatus = openingShot ? "Feeding opening shot" : "Feeding";
+                            } else if (openingShot) {
+                                shotStatus = "Opening shot skipped: flywheel speed timeout";
                             } else if (shotDistanceIn > 0) {
                                 shotStatus = "Shot skipped: alignment or flywheel speed timeout";
                             } else {
@@ -162,10 +153,10 @@ public class Auto extends OpMode {
                         .setStart(() -> {
                             stopIntakes();
                             if (feeding) {
-                                shotStatus = usingOpeningFallback ? "Opening fallback complete" : "Feed complete";
+                                shotStatus = openingShot ? "Opening shot complete" : "Feed complete";
                                 feeding = false;
                             }
-                            usingOpeningFallback = false;
+                            autoAimEnabled = true;
                         })
                         .setDone(() -> true)
         );
@@ -257,22 +248,27 @@ public class Auto extends OpMode {
     @Override
     public void start() {
         aimController.setAllianceTarget(allianceTarget);
+        autoAimEnabled = false;
         schedule(autoRoutine());
     }
     @Override
     public void loop() {
         follower.update();
-        if (!usingOpeningFallback) {
+        if (autoAimEnabled) {
             aimStatus = aimController.update();
         }
         Scheduler.execute();
 
         telemetry.addData("Aim alliance", allianceTarget);
-        telemetry.addData("Aim status", aimStatus.statusText);
-        telemetry.addData("Limelight connected", aimStatus.connected);
-        telemetry.addData("Target", aimStatus.clusterName);
-        telemetry.addData("Target TX", aimStatus.centerTxDeg);
-        telemetry.addData("Camera to hive (in)", "%.1f", aimStatus.distanceIn);
+        if (aimStatus == null) {
+            telemetry.addData("Aim status", "Preset opening position");
+        } else {
+            telemetry.addData("Aim status", aimStatus.statusText);
+            telemetry.addData("Limelight connected", aimStatus.connected);
+            telemetry.addData("Target", aimStatus.clusterName);
+            telemetry.addData("Target TX", aimStatus.centerTxDeg);
+            telemetry.addData("Camera to hive (in)", "%.1f", aimStatus.distanceIn);
+        }
         telemetry.addData("Shot distance (in)", "%.1f", shotDistanceIn);
         telemetry.addData("Main flywheel (ticks/s)", "%.0f / %.0f",
                 shooter.shooterMain.getVelocity(), mainTargetVelocity);
