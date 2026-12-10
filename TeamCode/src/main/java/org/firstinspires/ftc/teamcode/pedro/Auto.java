@@ -26,16 +26,16 @@ public class Auto extends OpMode {
     private ShooterCommands shooterCommands;
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
-    private final Pose gp1_cp = p.of(44, 20,130);
-    private final Pose gp1_start = p.of(30,13,185);
-    private final Pose gp1_end = p.of(10.5,9.5,185);
+    private final Pose gp1_cp = p.of(23, 24.5,130);
+    private final Pose gp1_start = p.of(10,15,270);
+    private final Pose gp1_end = p.of(10,6.5,270);
     private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
     private final Pose gp2_start = p.of(27,47,180);
     private final Pose gp2_end = p.of(14,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
-    private final Pose shoot_pose_3 = p.of(63,10,90);
+    private final Pose shoot_pose_3 = p.of(60,10,90);
     private final Pose park = p.of(48, 48, 90);
     public Path gp1_curve() {
         return Paths
@@ -81,6 +81,7 @@ public class Auto extends OpMode {
                 shooterCommands.wait(1.0),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
+                shooterCommands.wait(0.2),
                 follow(follower, shoot2()),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
