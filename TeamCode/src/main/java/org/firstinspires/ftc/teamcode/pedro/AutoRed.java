@@ -12,14 +12,25 @@ import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
-@Autonomous(name = "red s Auto Path",group = "Autonomous")
+@Autonomous(name = "Auto Path",group = "Autonomous")
 public class AutoRed extends OpMode {
     private Follower follower;
     private Shooter shooter;
     private ShooterCommands shooterCommands;
+    private Limelight3A limelight;
+
+    private enum RedTagRow { SCORING, AUDIENCE, UNKNOWN }
+    private RedTagRow observedRow = RedTagRow.UNKNOWN;
+    private boolean tagsVisible;
+    private double lastCameraTimestamp = Double.NaN;
+    private long rowFirstSeenNanos;
+    private long lastRowFrameNanos;
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
@@ -33,7 +44,16 @@ public class AutoRed extends OpMode {
     private final Pose gp2_end2 = p.of(18,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
     private final Pose shoot_pose_3 = p.of(56,10,90);
-    private final Pose park = p.of(48, 48, 90);
+
+    private final Pose grab1start = p.of(25, 47, 180);
+    private final Pose grab1startControl1 = p.of(50.0752, 43.2982, 0);
+    private final Pose grab1end = p.of(13.7, 47, 180);
+    private final Pose grab1end2 = p.of(19.5002, 47, 180);
+    private final Pose shoot3curve = p.of(38.4652, 120.158, -85.9247);
+    private final Pose shoot3curveControl1 = p.of(41.8734, 72.3219, 0);
+    private final Pose parkStart = p.of(38.4652, 120.158, 90);
+    private final Pose park = p.of(47.0805, 127.2337, 90);
+    private final Pose parkControl1 = p.of(50.4986, 116.1756, 0);
     public Path gp1_curve() {
         return Paths
                 .curve(startPose, gp1_cp, gp1_start)
@@ -77,6 +97,73 @@ public class AutoRed extends OpMode {
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
+    public Path grab1start() {
+        return Paths.curve(startPose, grab1startControl1, grab1start)
+                .linear(startPose, grab1start);
+    }
+
+    public Path grab1end() {
+        return Paths.line(grab1start, grab1end).tangent();
+    }
+
+    public Path grab1end2() {
+        return Paths.line(grab1end, grab1end2).reverseTangent();
+    }
+
+    public Path shoot3curve() {
+        return Paths.curve(grab1end2, shoot3curveControl1, shoot3curve).reverseTangent();
+    }
+
+    public Path park() {
+        return Paths.curve(parkStart, parkControl1, park).linear(parkStart, park);
+    }
+
+    private void observeRedTagRow() {
+        if (limelight == null || !limelight.isConnected()) {
+            observedRow = RedTagRow.UNKNOWN;
+            tagsVisible = false;
+            return;
+        }
+
+        LLResult result = limelight.getLatestResult();
+        long now = System.nanoTime();
+        long maxAgeNanos = RobotConstants.MAX_FRAME_AGE_MS * 1_000_000L;
+        if (result == null || result.getPipelineIndex() != RobotConstants.APRILTAG_PIPELINE
+                || result.getStaleness() >= RobotConstants.MAX_FRAME_AGE_MS
+                || !Double.isFinite(result.getTimestamp())) {
+            observedRow = RedTagRow.UNKNOWN;
+            tagsVisible = false;
+            return;
+        }
+        if (result.getTimestamp() == lastCameraTimestamp) {
+            if (now - lastRowFrameNanos >= maxAgeNanos) {
+                observedRow = RedTagRow.UNKNOWN;
+                tagsVisible = false;
+            }
+            return;
+        }
+
+        boolean scoring = false;
+        boolean audience = false;
+        for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
+            int id = tag.getFiducialId();
+            scoring |= id >= 30 && id <= 33;
+            audience |= id >= 34 && id <= 37;
+        }
+        tagsVisible = scoring || audience;
+
+        RedTagRow row = RedTagRow.UNKNOWN;
+        if (scoring != audience) {
+            row = scoring ? RedTagRow.SCORING : RedTagRow.AUDIENCE;
+        }
+        if (row != observedRow || now - lastRowFrameNanos >= maxAgeNanos) {
+            observedRow = row;
+            rowFirstSeenNanos = now;
+        }
+        lastCameraTimestamp = result.getTimestamp();
+        lastRowFrameNanos = now;
+    }
+
     private Command autoRoutine() {
         return sequential(
                 parallel(shooterCommands.spinUp(1050,1280)),
@@ -94,7 +181,8 @@ public class AutoRed extends OpMode {
                 shooterCommands.wait(0.6),
                 follow(follower,gp2_2()),
                 follow(follower, shoot3()),
-                shooterCommands.shoot()
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0)
         );
     }
     @Override
@@ -106,14 +194,30 @@ public class AutoRed extends OpMode {
 
         shooter = new Shooter(hardwareMap);
         shooterCommands = new ShooterCommands(shooter);
+        limelight = hardwareMap.get(Limelight3A.class, RobotConstants.LIMELIGHT_NAME);
     }
     @Override
     public void start() {
+        limelight.setPollRateHz(RobotConstants.LIMELIGHT_POLL_RATE_HZ);
+        limelight.pipelineSwitch(RobotConstants.APRILTAG_PIPELINE);
+        limelight.start();
         schedule(autoRoutine());
     }
     @Override
     public void loop() {
         follower.update();
+        observeRedTagRow();
         Scheduler.execute();
+
+        telemetry.addData("Red tags visible", tagsVisible);
+        telemetry.addData("Observed red row", observedRow);
+        telemetry.update();
+    }
+
+    @Override
+    public void stop() {
+        if (limelight != null) {
+            limelight.stop();
+        }
     }
 }
