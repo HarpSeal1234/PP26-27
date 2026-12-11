@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
-import static com.pedropathing.api.Paths.*;
 
 import com.pedropathing.ivy.Scheduler;
 
@@ -16,11 +15,9 @@ import static com.pedropathing.ivy.groups.Groups.parallel;
 import static com.pedropathing.ivy.groups.Groups.sequential;
 import static com.pedropathing.ivy.pedro.PedroCommands.follow;
 
-import androidx.appcompat.widget.LinearLayoutCompat;
-
 import com.pedropathing.paths.Path;
-@Autonomous(name = "Auto Path",group = "Autonomous")
-public class Auto extends OpMode {
+@Autonomous(name = "red s Auto Path",group = "Autonomous")
+public class AutoSimpleRed extends OpMode {
     private Follower follower;
     private Shooter shooter;
     private ShooterCommands shooterCommands;
@@ -28,15 +25,15 @@ public class Auto extends OpMode {
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
     private final Pose gp1_start = p.of(9.2,15,270);
-    private final Pose gp1_end = p.of(9.2,12.5,270);
+    private final Pose gp1_end = p.of(9.2,12.3,270);
     private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
     private final Pose gp2_start = p.of(25,47,180);
-    private final Pose gp2_end = p.of(14,47,180);
+    private final Pose gp2_end = p.of(13.7,47,180);
     private final Pose gp2_end2 = p.of(18,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
-    private final Pose shoot_pose_3 = p.of(60,10,90);
+    private final Pose shoot_pose_3 = p.of(56,10,90);
     private final Pose park = p.of(48, 48, 90);
     public Path gp1_curve() {
         return Paths
@@ -66,7 +63,7 @@ public class Auto extends OpMode {
         return Paths
                 .line(gp2_start,gp2_end)
                 .constant(gp2_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.25));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
     }
     public Path gp2_2(){
         return Paths
