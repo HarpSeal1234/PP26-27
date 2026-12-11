@@ -25,8 +25,8 @@ public final class RobotConstants {
     public static final long MAX_FRAME_AGE_MS = 250;
 
     // Physical Camera & Hive Geometry
-    public static final double CAMERA_HEIGHT_IN = 14.45;
-    public static final double MOUNT_ANGLE_DEG = 47.1;     // Calibrated for 62.6" diagonal at ty = -12.5 deg
+    public static final double CAMERA_HEIGHT_IN = 15;
+    public static final double MOUNT_ANGLE_DEG = 62;     // Calibrated for 62.6" diagonal at ty = -12.5 deg
     public static final double TARGET_HEIGHT_IN = 50.0;    // Height of the 4-tag row center
     public static final double TAG_SPACING_IN = 6.0;       // Center-to-center spacing between adjacent tags
 
