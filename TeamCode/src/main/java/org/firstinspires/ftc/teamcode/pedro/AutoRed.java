@@ -12,52 +12,131 @@ import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
-@Autonomous(name = "red s Auto Path",group = "Autonomous")
+@Autonomous(name = "Auto Red (Hive Tracking)", group = "Autonomous")
 public class AutoRed extends OpMode {
+    private static final long ROW_STABILITY_NANOS = 150_000_000L;
+    private static final double OPENING_TURRET_POSITION = 0.789; // 113 degrees right of forward
+    private static final double INIT_AIM_TIMEOUT_SECONDS = 1.8;
+    private static final double INIT_SCAN_STEP_SECONDS = 0.4;
+    private static final double INIT_SCAN_OFFSET_DEG = 20.0;
+    private static final double OPENING_SPEED_TOLERANCE = 50;
+    private static final double OPENING_BOOST_HANDOFF_FRACTION = 0.80;
+    private static final double OPENING_BOOST_MAX_SECONDS = 0.8;
+    private static final double OPENING_MAIN_VELOCITY = 1050;
+    private static final double OPENING_TOP_VELOCITY = 1280;
+    private static final double PICKUP_AIM_TIMEOUT_SECONDS = 1.5;
+    private static final double PICKUP_AIM_SETTLE_SECONDS = 0.15;
+    private static final double SHOT_FEED_SECONDS = 1.25;
+    // Provisional lens-to-row range for attempting a shot at the existing fixed speed.
+    private static final double PICKUP_MIN_DISTANCE_IN = 60.0;
+    private static final double PICKUP_MAX_DISTANCE_IN = 80.0;
+    // Pedro Visualizer bar midpoint, used only to get the tag row into view.
+    private static final double RED_HIVE_X = 47.3;
+    private static final double RED_HIVE_Y = 70.7;
+
+    private enum RedTagRow { UNKNOWN, SCORING, AUDIENCE }
+
+    private Limelight3A limelight;
+    private TurretAimController aimController;
+    private final ElapsedTime initAimTimer = new ElapsedTime();
+    private TurretAimController.AimStatus initAim;
+    private boolean initAimFinished;
+    private boolean initSawTarget;
+    private int initScanStep;
+    private double openingAngleDeg;
+    private String initAimResult = "Acquiring Red HIVE";
+    private TurretAimController.AimStatus pickupAim;
+    private boolean trackingPickupShot;
+    private boolean shootingAtPickup;
+    private boolean routeToOppositeSide;
+    private Command nextRoute;
+    private final ElapsedTime openingShotTimer = new ElapsedTime();
+    private boolean boostingMain;
+    private double openingFeedTimeSec = -1;
+    private String openingShotStatus = "Waiting for Start";
+    private String pickupShotStatus = "Waiting for first pickup";
+    private RedTagRow observedRow = RedTagRow.UNKNOWN;
+    private RedTagRow openingRow = RedTagRow.UNKNOWN;
+    private long rowFirstSeenNanos;
+    private long lastRowFrameNanos;
+    private double lastCameraTimestamp = Double.NaN;
+    private String hiveTipStatus = "Waiting for opening shot";
     private Follower follower;
     private Shooter shooter;
     private ShooterCommands shooterCommands;
     private final PoseFactory p = PoseFactory.degrees();
-    private final Pose startPose = p.of(55, 10, 90);
-    private final Pose gp1_cp = p.of(23, 24.5,130);
-    private final Pose gp1_start = p.of(9.2,15,270);
-    private final Pose gp1_end = p.of(9.2,12.3,270);
-    private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
+    private static final double CORNER_HEADING_DEG = 180.0;
+    private final Pose startPose = p.of(31, 22, CORNER_HEADING_DEG);
+    private final Pose gp1_cp = p.of(23, 22, CORNER_HEADING_DEG);
+    private static final double FIRST_PICKUP_X = 9.2;
+    private static final double FIRST_PICKUP_Y = 22.0;
+    private final Pose gp1_end = p.of(FIRST_PICKUP_X, FIRST_PICKUP_Y, CORNER_HEADING_DEG);
+    private final Pose shoot_pose_2_cp = p.of(36.5,22.0,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
+    private static final double OPPOSITE_SHOT_X = 48.0;
+    private static final double OPPOSITE_SHOT_Y = 120.0;
+    private static final double OPPOSITE_SHOT_HEADING_DEG = 90.0;
+    private final Pose oppositeShotPose = p.of(OPPOSITE_SHOT_X, OPPOSITE_SHOT_Y, OPPOSITE_SHOT_HEADING_DEG);
+    // Provisional endpoint, seven inches forward toward the scoring-side flower.
+    private static final double FAR_FLOWER_PICKUP_Y = 127.0;
+    private final Pose farFlowerPickup = p.of(OPPOSITE_SHOT_X, FAR_FLOWER_PICKUP_Y, OPPOSITE_SHOT_HEADING_DEG);
+    private final Pose nearBypass = p.of(25, 28, 90);
+    private final Pose farBypass = p.of(25, 114, 90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
     private final Pose gp2_start = p.of(25,47,180);
     private final Pose gp2_end = p.of(13.7,47,180);
     private final Pose gp2_end2 = p.of(18,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
     private final Pose shoot_pose_3 = p.of(56,10,90);
-    private final Pose park = p.of(48, 48, 90);
+    private final Pose park = p.of(35, 44, 90);
     public Path gp1_curve() {
         return Paths
-                .curve(startPose, gp1_cp, gp1_start)
-                .linear(startPose,gp1_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
-    }
-    public Path gp1(){
-        return Paths
-                .line(gp1_start,gp1_end)
-                .constant(gp1_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+                .curve(startPose, gp1_cp, gp1_end)
+                .linear(startPose, gp1_end)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
     }
     public Path shoot2(){
         return Paths
                 .curve(gp1_end,shoot_pose_2_cp,shoot_pose_2)
                 .linear(gp1_end,shoot_pose_2)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
     }
     public Path gp2_curve(){
         return Paths
                 .curve(shoot_pose_2,gp2_cp,gp2_start)
                 .linear(shoot_pose_2,gp2_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
     }
+    private Path travelLine(Pose from, Pose to) {
+        return Paths.line(from, to)
+                .linear(from, to)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
+    }
+
+    private Command driveToOppositeShot() {
+        return sequential(
+                follow(follower, travelLine(gp1_end, nearBypass)),
+                follow(follower, travelLine(nearBypass, farBypass)),
+                follow(follower, travelLine(farBypass, oppositeShotPose)),
+                attemptAimedShot(true, false)
+        );
+    }
+
+    private Path gp2FromFirstPickup() {
+        return Paths.line(gp1_end, gp2_start)
+                .linear(gp1_end, gp2_start)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
+    }
+
     public Path gp2(){
         return Paths
                 .line(gp2_start,gp2_end)
@@ -74,46 +153,417 @@ public class AutoRed extends OpMode {
         return Paths
                 .curve(gp2_end2,shoot_pose_3_cp,shoot_pose_3)
                 .linear(gp2_end2,shoot_pose_3)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
+    }
+
+    private void observeRedTagRow() {
+        if (limelight == null || !limelight.isConnected()) {
+            observedRow = RedTagRow.UNKNOWN;
+            return;
+        }
+
+        LLResult result = limelight.getLatestResult();
+        long now = System.nanoTime();
+        long maxAgeNanos = RobotConstants.MAX_FRAME_AGE_MS * 1_000_000L;
+        if (result == null || result.getPipelineIndex() != RobotConstants.APRILTAG_PIPELINE
+                || result.getStaleness() >= RobotConstants.MAX_FRAME_AGE_MS
+                || !Double.isFinite(result.getTimestamp())) {
+            observedRow = RedTagRow.UNKNOWN;
+            return;
+        }
+        if (result.getTimestamp() == lastCameraTimestamp) {
+            if (now - lastRowFrameNanos >= maxAgeNanos) {
+                observedRow = RedTagRow.UNKNOWN;
+            }
+            return;
+        }
+
+        boolean scoring = false;
+        boolean audience = false;
+        for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
+            int id = tag.getFiducialId();
+            scoring |= id >= 30 && id <= 33;
+            audience |= id >= 34 && id <= 37;
+        }
+        RedTagRow row = RedTagRow.UNKNOWN;
+        if (scoring != audience) {
+            row = scoring ? RedTagRow.SCORING : RedTagRow.AUDIENCE;
+        }
+        if (row != observedRow || now - lastRowFrameNanos >= maxAgeNanos) {
+            observedRow = row;
+            rowFirstSeenNanos = now;
+        }
+        lastCameraTimestamp = result.getTimestamp();
+        lastRowFrameNanos = now;
+    }
+
+    private RedTagRow stableRedTagRow() {
+        return lastRowFrameNanos - rowFirstSeenNanos >= ROW_STABILITY_NANOS
+                ? observedRow : RedTagRow.UNKNOWN;
+    }
+
+    private boolean oppositeRowVisible() {
+        RedTagRow row = stableRedTagRow();
+        return openingRow != RedTagRow.UNKNOWN && row != RedTagRow.UNKNOWN && openingRow != row;
+    }
+
+    private boolean pickupShotReady(boolean oppositeSide, boolean afterFarPickup) {
+        RedTagRow row = stableRedTagRow();
+        boolean validRow = row != RedTagRow.UNKNOWN
+                && (afterFarPickup || (oppositeSide && !routeToOppositeSide)
+                || (!oppositeSide && openingRow == RedTagRow.UNKNOWN)
+                || (openingRow != RedTagRow.UNKNOWN && oppositeSide == (row != openingRow)));
+        return validRow
+                && pickupAim != null && pickupAim.connected && pickupAim.hasTarget && pickupAim.aligned
+                && pickupAim.distanceIn >= PICKUP_MIN_DISTANCE_IN
+                && pickupAim.distanceIn <= PICKUP_MAX_DISTANCE_IN
+                && flywheelsAtOpeningSpeed();
+    }
+
+    private boolean flywheelsAtOpeningSpeed() {
+        return !boostingMain
+                && atOpeningSpeed(shooter.shooterMain.getVelocity(), OPENING_MAIN_VELOCITY);
+    }
+
+    private static boolean atOpeningSpeed(double actual, double target) {
+        return Math.abs(actual - target) < OPENING_SPEED_TOLERANCE;
+    }
+
+    private Command attemptAimedShot(boolean oppositeSide, boolean afterFarPickup) {
+        ElapsedTime aimTimer = new ElapsedTime();
+        ElapsedTime settleTimer = new ElapsedTime();
+        ElapsedTime feedTimer = new ElapsedTime();
+
+        return sequential(
+                Command.build()
+                        .setStart(() -> {
+                            shooter.intake1.setPower(0);
+                            shooter.intake2.setPower(0);
+                            aimTimer.reset();
+                            settleTimer.reset();
+                            boolean keepTracking = !oppositeSide && trackingPickupShot
+                                    && pickupAim != null && pickupAim.connected && pickupAim.hasTarget;
+                            pickupAim = null;
+                            observedRow = RedTagRow.UNKNOWN;
+                            if (aimController != null) {
+                                if (!keepTracking) {
+                                    Pose actualPose = follower.pose();
+                                    aimController.pointTowardFieldTarget(actualPose.x(), actualPose.y(),
+                                            Math.toDegrees(actualPose.heading()), RED_HIVE_X, RED_HIVE_Y);
+                                }
+                                trackingPickupShot = true;
+                                pickupShotStatus = oppositeSide ? "Aiming from opposite side"
+                                        : "Checking HIVE before pickup shot";
+                            }
+                        })
+                        .setDone(() -> {
+                            if (!pickupShotReady(oppositeSide, afterFarPickup)) {
+                                settleTimer.reset();
+                            }
+                            if (!oppositeSide && oppositeRowVisible()) {
+                                routeToOppositeSide = true;
+                            }
+                            return !trackingPickupShot || (!oppositeSide && routeToOppositeSide)
+                                    || settleTimer.seconds() >= PICKUP_AIM_SETTLE_SECONDS
+                                    || aimTimer.seconds() >= PICKUP_AIM_TIMEOUT_SECONDS;
+                        }),
+                Command.build()
+                        .setStart(() -> {
+                            if (!oppositeSide && oppositeRowVisible()) {
+                                routeToOppositeSide = true;
+                            }
+                            shootingAtPickup = (oppositeSide || !routeToOppositeSide)
+                                    && pickupShotReady(oppositeSide, afterFarPickup)
+                                    && settleTimer.seconds() >= PICKUP_AIM_SETTLE_SECONDS;
+                            if (shootingAtPickup) {
+                                shooter.shoot();
+                                feedTimer.reset();
+                                pickupShotStatus = oppositeSide ? "Feeding from opposite side" : "Feeding from first pickup";
+                            }
+                        })
+                        .setDone(() -> !shootingAtPickup || feedTimer.seconds() >= SHOT_FEED_SECONDS),
+                Command.build()
+                        .setStart(() -> {
+                            trackingPickupShot = false;
+                            if (aimController != null) {
+                                aimController.centerTurret();
+                            }
+                            shooter.intake1.setPower(0);
+                            shooter.intake2.setPower(0);
+                            if (afterFarPickup) {
+                                pickupShotStatus = shootingAtPickup ? "Far flower pickup shot complete"
+                                        : "Far flower pickup shot skipped: no verified lock";
+                                nextRoute = returnToPark(farFlowerPickup);
+                            } else if (oppositeSide) {
+                                pickupShotStatus = shootingAtPickup ? "Far-side shot complete"
+                                        : "Far-side shot skipped: no verified lock";
+                                nextRoute = routeToOppositeSide ? collectAtFarFlower() : returnToPark(oppositeShotPose);
+                            } else if (shootingAtPickup) {
+                                hiveTipStatus = openingRow == RedTagRow.UNKNOWN
+                                        ? "Stable red row at pickup; opening row unknown"
+                                        : "Opening row confirmed at pickup";
+                                pickupShotStatus = "Pickup shot complete";
+                                nextRoute = collectNearFlowerAndDriveFar(gp2FromFirstPickup());
+                            } else if (routeToOppositeSide) {
+                                hiveTipStatus = "Opposite red row confirmed";
+                                pickupShotStatus = "Driving to opposite-side shot";
+                                nextRoute = driveToOppositeShot();
+                            } else {
+                                hiveTipStatus = stableRedTagRow() == RedTagRow.UNKNOWN || openingRow == RedTagRow.UNKNOWN
+                                        ? "HIVE state unknown" : "Opening row still visible";
+                                pickupShotStatus = "Using original shooting pose";
+                                nextRoute = sequential(
+                                        shooterCommands.intakeOn(),
+                                        follow(follower, shoot2()),
+                                        shooterCommands.shoot(),
+                                        shooterCommands.wait(SHOT_FEED_SECONDS),
+                                        collectNearFlowerAndDriveFar(gp2_curve())
+                                );
+                            }
+                        })
+                        .setDone(() -> true)
+        );
+    }
+
+    private Command collectNearFlowerAndDriveFar(Path approach) {
+        return sequential(
+                shooterCommands.lowerFlower(),
+                parallel(follow(follower, approach), shooterCommands.intakeOn()),
+                follow(follower, gp2()),
+                shooterCommands.wait(0.9),
+                follow(follower, gp2_2()),
+                Command.build()
+                        .setStart(() -> shooter.intake1.setPower(0))
+                        .setDone(() -> true),
+                follow(follower, travelLine(gp2_end2, farBypass)),
+                follow(follower, travelLine(farBypass, oppositeShotPose)),
+                attemptAimedShot(true, false)
+        );
+    }
+
+    private Command collectAtFarFlower() {
+        Path pickup = Paths.line(oppositeShotPose, farFlowerPickup)
+                .constant(oppositeShotPose)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+        return sequential(
+                shooterCommands.lowerFlower(),
+                parallel(follow(follower, pickup), shooterCommands.intakeOn()),
+                shooterCommands.wait(0.9),
+                attemptAimedShot(true, true)
+        );
+    }
+
+    private Command returnToPark(Pose from) {
+        return sequential(
+                shooterCommands.stopFlywheels(),
+                follow(follower, travelLine(from, farBypass)),
+                follow(follower, travelLine(farBypass, park))
+        );
     }
 
     private Command autoRoutine() {
         return sequential(
-                parallel(shooterCommands.spinUp(1050,1280)),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
-                parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
-                follow(follower, gp1()),
-                shooterCommands.wait(0.4),
-                follow(follower, shoot2()),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
-                shooterCommands.lowerFlower(),
-                parallel(follow(follower, gp2_curve()),shooterCommands.intakeOn()),
-                follow(follower, gp2()),
-                shooterCommands.wait(0.6),
-                follow(follower,gp2_2()),
-                follow(follower, shoot3()),
-                shooterCommands.shoot()
+                Command.build()
+                        .setStart(() -> openingShotStatus = "Waiting for main flywheel")
+                        .setDone(this::flywheelsAtOpeningSpeed),
+                Command.build()
+                        .setStart(() -> {
+                            openingRow = stableRedTagRow();
+                            hiveTipStatus = "Checking red tag row at pickup";
+                            trackingPickupShot = false;
+                            shooter.shoot();
+                            openingFeedTimeSec = openingShotTimer.seconds();
+                            openingShotStatus = "Feeding";
+                        })
+                        .setDone(() -> true),
+                shooterCommands.wait(SHOT_FEED_SECONDS),
+                Command.build()
+                        .setStart(() -> {
+                            openingShotStatus = "Opening feed complete";
+                            trackingPickupShot = aimController != null;
+                        })
+                        .setDone(() -> true),
+                parallel(follow(follower, gp1_curve()), shooterCommands.intakeOn()),
+                shooterCommands.wait(0.7),
+                attemptAimedShot(false, false)
         );
     }
     @Override
-    public void init(){
-        Scheduler.reset();
-        follower = Constants.create(hardwareMap);
-        follower.setPose(startPose);
-        follower.update();
+    public void init() {
+        showInitStage("Configuring shooter and turret");
+        try {
+            Scheduler.reset();
+            shooter = new Shooter(hardwareMap);
+            shooter.setTurretPosition(OPENING_TURRET_POSITION);
+            shooterCommands = new ShooterCommands(shooter);
+            telemetry.log().add("Opening turret command: %.3f", shooter.turretS.getPosition());
 
-        shooter = new Shooter(hardwareMap);
-        shooterCommands = new ShooterCommands(shooter);
+            showInitStage("Starting Pedro follower");
+            follower = Constants.create(hardwareMap);
+            follower.setPose(startPose);
+            follower.update();
+
+            showInitStage("Starting Limelight");
+            limelight = hardwareMap.tryGet(Limelight3A.class, RobotConstants.LIMELIGHT_NAME);
+            if (limelight != null) {
+                aimController = new TurretAimController(hardwareMap, TurretAimController.AllianceTarget.RED_HIVES);
+                openingAngleDeg = (OPENING_TURRET_POSITION - RobotConstants.SERVO_FORWARD_0_POS)
+                        / RobotConstants.POS_PER_DEGREE;
+                aimController.setTurretAngleDeg(openingAngleDeg);
+                aimController.start();
+                initAimTimer.reset();
+            } else {
+                initAimFinished = true;
+                initAimResult = "Limelight unavailable";
+            }
+            showInitStage("Initialization complete");
+        } catch (RuntimeException ex) {
+            showInitStage("Init failed: " + ex.getMessage());
+            throw ex;
+        }
     }
+
+    private void showInitStage(String stage) {
+        telemetry.log().add("Auto Red (Hive Tracking): " + stage);
+        telemetry.update();
+    }
+
+    private void updateInitAim() {
+        if (initAimFinished) {
+            return;
+        }
+
+        initAim = aimController.update();
+        initSawTarget |= initAim.connected && initAim.hasTarget;
+        if (initAim.connected && initAim.aligned) {
+            initAimFinished = true;
+            initAimResult = "Aligned to Red HIVE";
+            return;
+        }
+
+        double elapsed = initAimTimer.seconds();
+        if (elapsed >= INIT_AIM_TIMEOUT_SECONDS) {
+            if (!initSawTarget) {
+                aimController.setTurretAngleDeg(openingAngleDeg);
+            }
+            initAimFinished = true;
+            initAimResult = initSawTarget ? "Stopped before alignment" : "No red tags in scan";
+            return;
+        }
+
+        if (!initSawTarget && initAim.connected) {
+            if (initScanStep == 0 && elapsed >= INIT_SCAN_STEP_SECONDS) {
+                aimController.setTurretAngleDeg(openingAngleDeg + INIT_SCAN_OFFSET_DEG);
+                initScanStep = 1;
+            } else if (initScanStep == 1 && elapsed >= 2 * INIT_SCAN_STEP_SECONDS) {
+                aimController.setTurretAngleDeg(openingAngleDeg - INIT_SCAN_OFFSET_DEG);
+                initScanStep = 2;
+            }
+        }
+    }
+
+    @Override
+    public void init_loop() {
+        observeRedTagRow();
+        updateInitAim();
+        reportPedroPose();
+        telemetry.addData("Opening turret preset", "%.3f", OPENING_TURRET_POSITION);
+        telemetry.addData("Opening turret command", "%.3f", shooter.turretS.getPosition());
+        telemetry.addData("Limelight connected", limelight != null && limelight.isConnected());
+        telemetry.addData("Opening tag row", stableRedTagRow());
+        telemetry.addData("Opening aim", initAimResult);
+        if (initAim != null && initAim.hasTarget) {
+            telemetry.addData("Opening tags", initAim.visibleTagIds);
+            telemetry.addData("Opening target TX", "%.1f", initAim.centerTxDeg);
+        }
+        telemetry.update();
+    }
+
     @Override
     public void start() {
+        openingShotTimer.reset();
+        startFlywheelBoost(shooter.shooterMain);
+        shooter.setTopVelocity(OPENING_TOP_VELOCITY);
+        boostingMain = true;
+        trackingPickupShot = aimController != null;
         schedule(autoRoutine());
     }
+    private static void startFlywheelBoost(DcMotorEx motor) {
+        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        motor.setPower(1.0);
+    }
+
+    private boolean continueMainFlywheelBoost(DcMotorEx motor) {
+        if (motor.getVelocity() < OPENING_MAIN_VELOCITY * OPENING_BOOST_HANDOFF_FRACTION
+                && openingShotTimer.seconds() < OPENING_BOOST_MAX_SECONDS) {
+            return true;
+        }
+        motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        motor.setVelocity(OPENING_MAIN_VELOCITY);
+        return false;
+    }
+
     @Override
     public void loop() {
+        if (boostingMain) {
+            boostingMain = continueMainFlywheelBoost(shooter.shooterMain);
+        }
         follower.update();
+        observeRedTagRow();
+        if (trackingPickupShot) {
+            pickupAim = aimController.update();
+        }
         Scheduler.execute();
+        if (nextRoute != null) {
+            schedule(nextRoute);
+            nextRoute = null;
+        }
+        reportPedroPose();
+        telemetry.addData("Pedro forward speed (in/s)", "%.1f", follower.twist().vx);
+        telemetry.addData("Opening shot", "%s (%.2f s)", openingShotStatus,
+                openingFeedTimeSec >= 0 ? openingFeedTimeSec : openingShotTimer.seconds());
+        double mainVelocity = shooter.shooterMain.getVelocity();
+        double topVelocity = shooter.shooterTop.getVelocity();
+        telemetry.addData("Main flywheel (ticks/s)", "%.0f / %.0f %s",
+                mainVelocity, OPENING_MAIN_VELOCITY,
+                mainFlywheelStatus(mainVelocity));
+        telemetry.addData("Top flywheel (ticks/s)", "%.0f / %.0f", topVelocity, OPENING_TOP_VELOCITY);
+        telemetry.addData("Feed roller power", "%.2f", shooter.intake2.getPower());
+        telemetry.addData("HIVE after pickup", hiveTipStatus);
+        telemetry.addData("First pickup shot", pickupShotStatus);
+        telemetry.addData("Turret servo command", "%.3f", shooter.turretS.getPosition());
+        if (pickupAim != null) {
+            telemetry.addData("Aim target", pickupAim.clusterName);
+            telemetry.addData("Aim status", pickupAim.statusText);
+            if (pickupAim.hasTarget) {
+                telemetry.addData("Aim TX (deg)", "%.1f", pickupAim.centerTxDeg);
+            }
+            telemetry.addData("Aim distance (in)", "%.1f", pickupAim.distanceIn);
+        }
+        telemetry.update();
+    }
+
+    private String mainFlywheelStatus(double velocity) {
+        if (boostingMain) {
+            return "BOOST";
+        }
+        return atOpeningSpeed(velocity, OPENING_MAIN_VELOCITY) ? "READY" : "WAIT";
+    }
+
+    private void reportPedroPose() {
+        Pose pose = follower.pose();
+        double headingDeg = (Math.toDegrees(pose.heading()) + 360.0) % 360.0;
+        telemetry.addData("Pedro pose (in, deg)", "%.1f, %.1f, %.0f", pose.x(), pose.y(), headingDeg);
+    }
+
+    @Override
+    public void stop() {
+        if (shooter != null) {
+            shooter.shooterMain.setPower(0);
+            shooter.shooterTop.setPower(0);
+        }
+        if (aimController != null) {
+            aimController.stop();
+        }
     }
 }

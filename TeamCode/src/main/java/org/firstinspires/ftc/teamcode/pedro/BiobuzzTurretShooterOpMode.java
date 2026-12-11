@@ -22,6 +22,7 @@ public class BiobuzzTurretShooterOpMode extends LinearOpMode {
 
             while (opModeIsActive()) {
                 TurretAimController.AimStatus aim = turret.update();
+                telemetry.addData("Turret servo command", "%.3f", aim.servoPosition);
 
                 double targetMainRpm = shooter.calculateMainTargetRpm(aim.distanceIn);
                 double targetTopRpm = shooter.calculateTopTargetRpm(targetMainRpm);
@@ -39,6 +40,7 @@ public class BiobuzzTurretShooterOpMode extends LinearOpMode {
                 telemetry.addData("Ready to Shoot", readyToShoot ? "YES (ALIGNED & AT SPEED)" : "NO");
                 if (aim.hasTarget) {
                     telemetry.addData("Locked Cluster", "%s (%d/4 tags)", aim.clusterName, aim.visibleTagCount);
+                    telemetry.addData("Visible Tag IDs", aim.visibleTagIds);
                     telemetry.addData("Center tx / ty (deg)", "%.1f / %.1f", aim.centerTxDeg, aim.centerTyDeg);
                     telemetry.addData("Distance (in)", aim.distanceIn > 0
                             ? String.format("%.1f", aim.distanceIn) : "Unavailable");

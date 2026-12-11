@@ -16,7 +16,7 @@ import static com.pedropathing.ivy.groups.Groups.sequential;
 import static com.pedropathing.ivy.pedro.PedroCommands.follow;
 
 import com.pedropathing.paths.Path;
-@Autonomous(name = "red s Auto Path",group = "Autonomous")
+@Autonomous(name = "Auto Red",group = "Autonomous")
 public class AutoSimpleRed extends OpMode {
     private Follower follower;
     private Shooter shooter;

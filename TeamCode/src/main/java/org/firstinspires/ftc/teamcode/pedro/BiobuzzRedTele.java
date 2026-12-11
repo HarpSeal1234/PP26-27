@@ -3,8 +3,8 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 @TeleOp(name = "BIOBUZZ RED TELE", group = "BIOBUZZ")
-public class BiobuzzRedTele extends BaseBiobuzzTele {
+public class BiobuzzRedTele extends BiobuzzTele {
     public BiobuzzRedTele() {
-        super(TurretAimController.AllianceTarget.RED_HIVES, "RED (Tags 30-37)");
+        super(TurretAimController.AllianceTarget.RED_HIVES);
     }
 }
