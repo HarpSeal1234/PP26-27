@@ -25,8 +25,9 @@ public final class RobotConstants {
     public static final long MAX_FRAME_AGE_MS = 250;
 
     // Physical Camera & Hive Geometry
-    public static final double CAMERA_HEIGHT_IN = 14.45;
-    public static final double MOUNT_ANGLE_DEG = 47.1;     // Calibrated for 62.6" diagonal at ty = -12.5 deg
+    public static final double CAMERA_HEIGHT_IN = 15.0;
+    public static final double MOUNT_ANGLE_DEG = 29.5;
+    public static final double AIM_KP = 0.16;
     public static final double TARGET_HEIGHT_IN = 50.0;    // Height of the 4-tag row center
     public static final double TAG_SPACING_IN = 6.0;       // Center-to-center spacing between adjacent tags
 
@@ -39,7 +40,6 @@ public final class RobotConstants {
 
     // Turret PD Control & Update Timing
     public static final double TURN_SIGN = 1.0;
-    public static final double AIM_KP = 0.12;
     public static final double AIM_KD = 0.04;
     public static final double MAX_STEP_PER_UPDATE = 0.008;
     public static final long SERVO_UPDATE_INTERVAL_MS = 40;
