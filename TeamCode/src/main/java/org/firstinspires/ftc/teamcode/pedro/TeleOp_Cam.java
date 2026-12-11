@@ -259,6 +259,10 @@ public class TeleOp_Cam extends LinearOpMode {
             // NEW: AUTOMATIC GOAL AIMING
             TurretAimController.AimStatus aimStatus =
                     aimController.update();
+            if (!aimStatus.hasTarget) {
+                aimController.centerTurret();
+                turretSPos = RobotConstants.SERVO_FORWARD_0_POS;
+            }
 
             // DRIVE CONTROLS (UNCHANGED)
             double y = -gamepad1.left_stick_y;
