@@ -58,7 +58,9 @@ public class TeleOp_Cam extends LinearOpMode {
     public boolean intakeOn = false;
 
     // NEW: Automatic turret aiming
+    private static final double NO_TARGET_CENTER_TIMEOUT_SECONDS = 3.5;
     private TurretAimController aimController;
+    private final ElapsedTime noTargetTimer = new ElapsedTime();
 
     // NEW: Alliance selection
     private TurretAimController.AllianceTarget allianceTarget =
@@ -123,6 +125,7 @@ public class TeleOp_Cam extends LinearOpMode {
 
         // NEW: Start Limelight
         aimController.start();
+        noTargetTimer.reset();
 
         while (opModeIsActive()) {
 
@@ -245,21 +248,26 @@ public class TeleOp_Cam extends LinearOpMode {
                     RobotConstants.SERVO_LEFT_180_POS,
                     RobotConstants.SERVO_RIGHT_180_POS);
 
-            if (gamepad1.dpad_up
+            boolean manualTurretInput = gamepad1.dpad_up
                     || gamepad1.dpad_down
-                    || gamepad1.dpad_right) {
+                    || gamepad1.dpad_right;
+            if (manualTurretInput) {
 
                 double manualAngle =
                         (turretSPos - RobotConstants.SERVO_FORWARD_0_POS)
                                 / RobotConstants.POS_PER_DEGREE;
 
                 aimController.setTurretAngleDeg(manualAngle);
+                noTargetTimer.reset();
             }
 
             // NEW: AUTOMATIC GOAL AIMING
             TurretAimController.AimStatus aimStatus =
                     aimController.update();
-            if (!aimStatus.hasTarget) {
+            if (aimStatus.hasTarget) {
+                noTargetTimer.reset();
+                turretSPos = aimStatus.servoPosition;
+            } else if (noTargetTimer.seconds() >= NO_TARGET_CENTER_TIMEOUT_SECONDS) {
                 aimController.centerTurret();
                 turretSPos = RobotConstants.SERVO_FORWARD_0_POS;
             }
