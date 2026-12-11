@@ -3,8 +3,8 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.pedropathing.ivy.Command;
 
 public class ShooterCommands {
+    private static final double DEFAULT_SPINUP_TIMEOUT_SECONDS = 1.5;
     private final Shooter shooter;
-    private long startTime;
     public ShooterCommands(Shooter shooter) {
         this.shooter = shooter;
     }
@@ -51,22 +51,33 @@ public class ShooterCommands {
     }
 
     public Command spinUp(double mainVelocity, double topVelocity) {
+        return spinUp(mainVelocity, topVelocity, DEFAULT_SPINUP_TIMEOUT_SECONDS);
+    }
+
+    public Command spinUp(double mainVelocity, double topVelocity, double timeoutSeconds) {
+        long timeoutNanos = (long) (timeoutSeconds * 1_000_000_000L);
+        long[] spinStartTime = new long[1];
+
         return Command.build()
                 .setStart(() -> {
+                    spinStartTime[0] = System.nanoTime();
                     shooter.setMainVelocity(mainVelocity);
                     shooter.setTopVelocity(topVelocity);
                 })
                 .setDone(() ->
-                        Math.abs(shooter.shooterMain.getVelocity() - mainVelocity) < 50 &&
-                                Math.abs(shooter.shooterTop.getVelocity() - topVelocity) < 50
+                        (Math.abs(shooter.shooterMain.getVelocity() - mainVelocity) < 50 &&
+                                Math.abs(shooter.shooterTop.getVelocity() - topVelocity) < 75)
+                                || (System.nanoTime() - spinStartTime[0] >= timeoutNanos)
                 );
     }
+
     public Command wait(double seconds) {
         long duration = (long) (seconds * 1_000_000_000L);
+        long[] waitStartTime = new long[1];
 
         return Command.build()
-                .setStart(() -> startTime = System.nanoTime())
-                .setDone(() -> System.nanoTime() - startTime >= duration);
+                .setStart(() -> waitStartTime[0] = System.nanoTime())
+                .setDone(() -> System.nanoTime() - waitStartTime[0] >= duration);
     }
 }
 
