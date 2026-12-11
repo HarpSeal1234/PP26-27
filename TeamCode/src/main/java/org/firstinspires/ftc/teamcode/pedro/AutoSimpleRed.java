@@ -24,8 +24,8 @@ public class AutoSimpleRed extends OpMode {
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
-    private final Pose gp1_start = p.of(9.2,15,270);
-    private final Pose gp1_end = p.of(9.2,12.3,270);
+    private final Pose gp1_start = p.of(8.6,15,270);
+    private final Pose gp1_end = p.of(8.6,12.3,270);
     private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
@@ -45,7 +45,7 @@ public class AutoSimpleRed extends OpMode {
         return Paths
                 .line(gp1_start,gp1_end)
                 .constant(gp1_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.5));
     }
     public Path shoot2(){
         return Paths
@@ -95,7 +95,8 @@ public class AutoSimpleRed extends OpMode {
                 shooterCommands.wait(0.6),
                 follow(follower,gp2_2()),
                 follow(follower, shoot3()),
-                shooterCommands.shoot()
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0)
         );
     }
     @Override
