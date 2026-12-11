@@ -44,12 +44,12 @@ public class Auto extends OpMode {
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5,130);
     private final Pose gp1_start = p.of(9.2,15,270);
-    private final Pose gp1_end = p.of(9.2,12.3,270);
+    private final Pose gp1_end = p.of(9.2,12.5,270);
     private final Pose shoot_pose_2_cp = p.of(36.5,20.5,130);
     private final Pose shoot_pose_2 = p.of(57,10,90);
     private final Pose gp2_cp = p.of(52.5,41, 130);
     private final Pose gp2_start = p.of(25,47,180);
-    private final Pose gp2_end = p.of(13.2,47,180);
+    private final Pose gp2_end = p.of(14,47,180);
     private final Pose gp2_end2 = p.of(18,47,180);
     private final Pose shoot_pose_3_cp = p.of(25,20,130);
     private final Pose shoot_pose_3 = p.of(60,10,90);
@@ -102,6 +102,7 @@ public class Auto extends OpMode {
                 Command.build()
                         .setStart(() -> {
                             stopIntakes();
+                            autoAimEnabled = true;
                             shotDistanceIn = 0;
                             mainTargetVelocity = 0;
                             topTargetVelocity = 0;
@@ -132,7 +133,7 @@ public class Auto extends OpMode {
                         .setStart(() -> {
                             feeding = isDistanceShotReady();
                             if (feeding) {
-                                shooter.shoot();
+                                shooterCommands.shoot();
                                 feedTimer.reset();
                                 shotStatus = "Feeding";
                             } else if (shotDistanceIn > 0) {
@@ -145,6 +146,8 @@ public class Auto extends OpMode {
                 Command.build()
                         .setStart(() -> {
                             stopIntakes();
+                            autoAimEnabled = false;
+                            aimController.centerTurret();
                             if (feeding) {
                                 shotStatus = "Feed complete";
                                 feeding = false;
@@ -199,21 +202,25 @@ public class Auto extends OpMode {
 
     private Command autoRoutine() {
         return sequential(
-                Command.build().setDone(this::flywheelsAtSpeed),
-                Command.build()
-                        .setStart(() -> {
-                            shooter.shoot();
-                            shotStatus = "Feeding opening shot";
-                        })
-                        .setDone(() -> true),
+                shooterCommands.spinUp(1050,1280),
+                shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
-                Command.build()
-                        .setStart(() -> {
-                            stopIntakes();
-                            autoAimEnabled = true;
-                            shotStatus = "Opening shot complete";
-                        })
-                        .setDone(() -> true),
+//
+//                Command.build().setDone(this::flywheelsAtSpeed),
+//                Command.build()
+//                        .setStart(() -> {
+//                            shooter.shoot();
+//                            shotStatus = "Feeding opening shot";
+//                        })
+//                        .setDone(() -> true),
+//                shooterCommands.wait(1.0),
+//                Command.build()
+//                        .setStart(() -> {
+//                            stopIntakes();
+//                            autoAimEnabled = true;
+//                            shotStatus = "Opening shot complete";
+//                        })
+//                        .setDone(() -> true),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
                 follow(follower, gp1()),
                 shooterCommands.wait(0.2),
@@ -255,6 +262,7 @@ public class Auto extends OpMode {
     public void start() {
         aimController.setAllianceTarget(allianceTarget);
         autoAimEnabled = false;
+        aimController.centerTurret();
         setFlywheelTargets(1000, 1200);
         shotStatus = "Opening shot: waiting for flywheel speed";
         schedule(autoRoutine());
@@ -264,6 +272,11 @@ public class Auto extends OpMode {
         follower.update();
         if (autoAimEnabled) {
             aimStatus = aimController.update();
+            if (aimStatus == null || !aimStatus.hasTarget) {
+                aimController.centerTurret();
+            }
+        } else {
+            aimController.centerTurret();
         }
         Scheduler.execute();
 
