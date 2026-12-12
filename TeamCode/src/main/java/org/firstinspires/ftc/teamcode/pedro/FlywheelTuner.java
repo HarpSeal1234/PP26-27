@@ -12,9 +12,18 @@ public class FlywheelTuner extends LinearOpMode {
 
     private DcMotorEx shooter;
 
-    // Controller gains
+    private DcMotorEx intake1;
+    private DcMotor intake2;
+
+    // ==========================================
+    // CONTROLLER GAINS
+    // ==========================================
+
     private double kV = 0.0;
     private double kP = 0.0;
+
+    private double kVStep = 0.0001;
+    private boolean fineKV = false;
 
     // Target velocity in encoder ticks/second
     private double targetVelocity = 1000;
@@ -51,35 +60,79 @@ public class FlywheelTuner extends LinearOpMode {
 
 
         // ==========================================
-        // INITIALIZATION
+        // INTAKE HARDWARE
         // ==========================================
 
-        shooter.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        shooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        intake1 = hardwareMap.get(
+                DcMotorEx.class, "intake1");
+
+        intake2 = hardwareMap.get(
+                DcMotor.class, "intake2");
+
+        intake1.setDirection(DcMotorEx.Direction.REVERSE);
+        intake2.setDirection(DcMotor.Direction.REVERSE);
+
+        intake1.setZeroPowerBehavior(
+                DcMotor.ZeroPowerBehavior.BRAKE);
+
+        intake2.setZeroPowerBehavior(
+                DcMotor.ZeroPowerBehavior.BRAKE);
+
+        intake1.setPower(0);
+        intake2.setPower(0);
+
+
+        // ==========================================
+        // SHOOTER INITIALIZATION
+        // ==========================================
+
+        shooter.setMode(
+                DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+
+        shooter.setMode(
+                DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+
+        shooter.setZeroPowerBehavior(
+                DcMotor.ZeroPowerBehavior.FLOAT);
+
         shooter.setPower(0);
 
         battery = hardwareMap.voltageSensor.iterator().next();
 
-        // Button edge detection
+
+        // ==========================================
+        // BUTTON EDGE DETECTION
+        // ==========================================
+
         boolean prevUp = false;
         boolean prevDown = false;
         boolean prevLeft = false;
         boolean prevRight = false;
+
         boolean prevA = false;
         boolean prevB = false;
+        boolean prevY = false;
+
         boolean prevLB = false;
         boolean prevRB = false;
+
         boolean prevLT = false;
         boolean prevRT = false;
 
+
         telemetry.addLine("FLYWHEEL TUNER");
+        telemetry.addLine("GAMEPAD 1:");
         telemetry.addLine("A: Enable/Disable");
-        telemetry.addLine("B: Stop and reset target");
+        telemetry.addLine("B: Emergency stop/reset");
+        telemetry.addLine("Y: Toggle fine kV adjustment");
         telemetry.addLine("D-pad: Adjust target velocity");
         telemetry.addLine("LB/RB: Adjust kV");
         telemetry.addLine("LT/RT: Adjust kP");
-        telemetry.addLine("Starting gains: kV = 0, kP = 0");
+        telemetry.addLine("");
+        telemetry.addLine("GAMEPAD 2:");
+        telemetry.addLine("RB: Run intakes");
+        telemetry.addLine("LB: Stop intakes");
+        telemetry.addLine("RT: Reverse intakes");
         telemetry.update();
 
         waitForStart();
@@ -87,7 +140,7 @@ public class FlywheelTuner extends LinearOpMode {
         while (opModeIsActive()) {
 
             // ==========================================
-            // BUTTON INPUTS
+            // GAMEPAD 1: BUTTON INPUTS
             // ==========================================
 
             boolean up = gamepad1.dpad_up;
@@ -97,6 +150,7 @@ public class FlywheelTuner extends LinearOpMode {
 
             boolean a = gamepad1.a;
             boolean b = gamepad1.b;
+            boolean y = gamepad1.y;
 
             boolean lb = gamepad1.left_bumper;
             boolean rb = gamepad1.right_bumper;
@@ -105,7 +159,9 @@ public class FlywheelTuner extends LinearOpMode {
             boolean rt = gamepad1.right_trigger > 0.5;
 
 
-            // Target velocity adjustments
+            // ==========================================
+            // TARGET VELOCITY
+            // ==========================================
 
             if (up && !prevUp) {
                 targetVelocity += 50;
@@ -126,13 +182,18 @@ public class FlywheelTuner extends LinearOpMode {
             targetVelocity = Math.max(0, targetVelocity);
 
 
-            // Toggle flywheel
+            // ==========================================
+            // ENABLE / DISABLE FLYWHEEL
+            // ==========================================
 
             if (a && !prevA) {
                 enabled = !enabled;
             }
 
-            // Emergency stop / reset
+
+            // ==========================================
+            // EMERGENCY STOP / RESET
+            // ==========================================
 
             if (b && !prevB) {
                 enabled = false;
@@ -141,20 +202,34 @@ public class FlywheelTuner extends LinearOpMode {
             }
 
 
-            // Feedforward adjustment
-            // Each press changes kV by 0.0001
+            // ==========================================
+            // kV PRECISION TOGGLE
+            // ==========================================
+
+            if (y && !prevY) {
+
+                fineKV = !fineKV;
+
+                kVStep = fineKV ? 0.000025 : 0.0001;
+            }
+
+
+            // ==========================================
+            // FEEDFORWARD ADJUSTMENT
+            // ==========================================
 
             if (rb && !prevRB) {
-                kV += 0.0001;
+                kV += kVStep;
             }
 
             if (lb && !prevLB) {
-                kV = Math.max(0, kV - 0.0001);
+                kV = Math.max(0, kV - kVStep);
             }
 
 
-            // Proportional adjustment
-            // Each press changes kP by 0.00005
+            // ==========================================
+            // PROPORTIONAL ADJUSTMENT
+            // ==========================================
 
             if (rt && !prevRT) {
                 kP += 0.00005;
@@ -165,7 +240,9 @@ public class FlywheelTuner extends LinearOpMode {
             }
 
 
-            // Update button states
+            // ==========================================
+            // UPDATE BUTTON STATES
+            // ==========================================
 
             prevUp = up;
             prevDown = down;
@@ -174,9 +251,11 @@ public class FlywheelTuner extends LinearOpMode {
 
             prevA = a;
             prevB = b;
+            prevY = y;
 
             prevLB = lb;
             prevRB = rb;
+
             prevLT = lt;
             prevRT = rt;
 
@@ -195,14 +274,17 @@ public class FlywheelTuner extends LinearOpMode {
                 voltage = 12.0;
             }
 
-            double feedforwardVoltage = kV * targetVelocity;
+            double feedforwardVoltage =
+                    kV * targetVelocity;
 
-            double feedbackVoltage = kP * error;
+            double feedbackVoltage =
+                    kP * error;
 
             double outputVoltage =
                     feedforwardVoltage + feedbackVoltage;
 
-            double motorPower = outputVoltage / voltage;
+            double motorPower =
+                    outputVoltage / voltage;
 
             motorPower = Math.max(-1.0,
                     Math.min(1.0, motorPower));
@@ -211,6 +293,28 @@ public class FlywheelTuner extends LinearOpMode {
                 shooter.setPower(motorPower);
             } else {
                 shooter.setPower(0);
+            }
+
+
+            // ==========================================
+            // GAMEPAD 2: INTAKE CONTROLS
+            // ==========================================
+
+            if (gamepad2.right_bumper) {
+
+                intake1.setPower(0.8);
+                intake2.setPower(0.8);
+
+            } else if (gamepad2.left_bumper) {
+
+                intake1.setPower(0);
+                intake2.setPower(0);
+
+            } else if (gamepad2.right_trigger > 0.12) {
+
+                intake1.setPower(-0.8);
+                intake2.setPower(-0.8);
+
             }
 
 
@@ -237,6 +341,11 @@ public class FlywheelTuner extends LinearOpMode {
             telemetry.addLine("");
 
             telemetry.addData("kV", "%.6f", kV);
+            telemetry.addData("kV Step", "%.6f", kVStep);
+
+            telemetry.addData("kV Precision",
+                    fineKV ? "FINE" : "NORMAL");
+
             telemetry.addData("kP", "%.6f", kP);
 
             telemetry.addLine("");
@@ -247,7 +356,7 @@ public class FlywheelTuner extends LinearOpMode {
             telemetry.addData("Feedback Voltage",
                     "%.3f V", feedbackVoltage);
 
-            telemetry.addData("Total Output Voltage",
+            telemetry.addData("Output Voltage",
                     "%.3f V", outputVoltage);
 
             telemetry.addData("Battery Voltage",
@@ -257,16 +366,38 @@ public class FlywheelTuner extends LinearOpMode {
                     "%.3f", enabled ? motorPower : 0);
 
             telemetry.addLine("");
+
+            telemetry.addData("Intake 1 Velocity",
+                    "%.1f", intake1.getVelocity());
+
+            telemetry.addData("Intake 2 Power",
+                    "%.2f", intake2.getPower());
+
+            telemetry.addLine("");
+            telemetry.addLine("GAMEPAD 1:");
             telemetry.addLine("A: Toggle | B: Stop/reset");
+            telemetry.addLine("Y: Toggle kV precision");
             telemetry.addLine("D-pad: Target velocity");
             telemetry.addLine("LB/RB: kV -/+");
             telemetry.addLine("LT/RT: kP -/+");
+
+            telemetry.addLine("");
+            telemetry.addLine("GAMEPAD 2:");
+            telemetry.addLine("RB: Intake forward");
+            telemetry.addLine("LB: Intake stop");
+            telemetry.addLine("RT: Intake reverse");
 
             telemetry.update();
 
             idle();
         }
 
+        // ==========================================
+        // SHUTDOWN
+        // ==========================================
+
         shooter.setPower(0);
+        intake1.setPower(0);
+        intake2.setPower(0);
     }
 }
