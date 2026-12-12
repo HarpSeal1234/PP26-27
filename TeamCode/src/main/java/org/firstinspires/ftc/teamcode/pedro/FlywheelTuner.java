@@ -7,7 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
-@TeleOp(name = "Flywheel Tuner", group = "Tuning")
+@TeleOp(name = "Flywheel Tuner1", group = "Tuning")
 public class FlywheelTuner extends LinearOpMode {
 
     private DcMotorEx shooter;
