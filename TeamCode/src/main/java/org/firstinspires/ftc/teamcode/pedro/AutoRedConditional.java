@@ -25,15 +25,28 @@ public class AutoRedConditional extends OpMode {
     private Follower follower;
     private Shooter shooter;
     private ShooterCommands shooterCommands;
+    private TurretAimController aimController;
     private Limelight3A limelight;
 
     private static final long TAG_LATCH_WINDOW_NANOS = 750_000_000L;
+    private static final double OPPOSITE_HIVE_X = 46.5;
+    private static final double OPPOSITE_HIVE_Y = 0.0;
+    private static final double SEAM_GUARD_MARGIN = 0.006;
 
+    private boolean limelightConnected;
+    private boolean goalDetected;
     private boolean audienceTagsVisible;
     private boolean scoringTagsVisible;
     private boolean audienceVisibleAfterOpening;
-    private boolean scoringVisibleAfterShoot2;
     private boolean cameraFrameValid;
+    private int goalTagCount;
+    private String detectedGoalTagIds = "None";
+    private String cameraStatus = "INITIALIZED";
+    private String turretAimStatus = "CENTERED";
+    private double limelightDistanceIn = -1.0;
+    private double limelightFloorDistanceIn = -1.0;
+    private double lastAvgRedTyDeg = Double.NaN;
+    private double lastAimTxDeg = Double.NaN;
     private double lastCameraTimestamp = Double.NaN;
     private long lastFrameNanos;
     private long lastAudienceSeenNanos;
@@ -42,25 +55,29 @@ public class AutoRedConditional extends OpMode {
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
     private final Pose gp1_cp = p.of(23, 24.5, 130);
-    private final Pose gp1_start = p.of(9.2, 15, 270);
-    private final Pose gp1_end = p.of(9.2, 12.3, 270);
+    private final Pose gp1_start = p.of(9.1, 15, 270);
+    private final Pose gp1_end = p.of(9.1, 12.3, 270);
     private final Pose shoot_pose_2_cp = p.of(36.5, 20.5, 130);
     private final Pose shoot_pose_2 = p.of(57, 10, 90);
     private final Pose gp2_cp = p.of(52.5, 41, 130);
     private final Pose gp2_start = p.of(25, 47, 180);
     private final Pose gp2_end = p.of(13.7, 47, 180);
-    private final Pose gp2_end2 = p.of(18, 47, 180);
-    private final Pose shoot_pose_3_cp = p.of(25, 20, 130);
-    private final Pose shoot_pose_3 = p.of(56, 10, 90);
+    private final Pose gp2_end2 = p.of(19.5002, 47, 180);
 
-    private final Pose grab1start = p.of(25, 47, 180);
     private final Pose grab1startControl1 = p.of(50.0752, 43.2982, 0);
-    private final Pose grab1end = p.of(13.7, 47, 180);
-    private final Pose grab1end2 = p.of(19.5002, 47, 180);
-    private final Pose shoot3curve = p.of(21.1146, 121.674, -78.4913);
-    private final Pose shoot3curveControl1 = p.of(29.071, 82.5975, 0);
-    private final Pose parkPose = p.of(47.0805, 127.2337, 90);
-    private final Pose parkControl1 = p.of(50.4986, 116.1756, 0);
+    private final Pose shoot3curve = p.of(47, 119, 90);
+    private final Pose shoot3curveControl1 = p.of(16.774, 83.7766, 0);
+    private final Pose graboFlower = p.of(47, 130, 90);
+    private final Pose graboFlower2 = p.of(47, 120, 90);
+    private final Pose parkPose = p.of(12.5599, 92.3057, 0);
+    private final Pose parkControl1 = p.of(29.6477, 96.3947, 0);
+
+    private final double shoot3TurretPos = calculateServoPositionForTarget(
+            shoot3curve, OPPOSITE_HIVE_X, OPPOSITE_HIVE_Y, RobotConstants.SERVO_FORWARD_0_POS
+    );
+    private final double graboFlower2TurretPos = calculateServoPositionForTarget(
+            graboFlower2, OPPOSITE_HIVE_X, OPPOSITE_HIVE_Y, shoot3TurretPos
+    );
 
     public Path gp1_curve() {
         return Paths.curve(startPose, gp1_cp, gp1_start)
@@ -86,6 +103,12 @@ public class AutoRedConditional extends OpMode {
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
+    public Path grab1start() {
+        return Paths.curve(startPose, grab1startControl1, gp2_start)
+                .linear(startPose, gp2_start)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+    }
+
     public Path gp2() {
         return Paths.line(gp2_start, gp2_end)
                 .constant(gp2_start)
@@ -95,81 +118,208 @@ public class AutoRedConditional extends OpMode {
     public Path gp2_2() {
         return Paths.line(gp2_end, gp2_end2)
                 .constant(gp2_end2)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.4));
-    }
-
-    public Path shoot3() {
-        return Paths.curve(gp2_end2, shoot_pose_3_cp, shoot_pose_3)
-                .linear(gp2_end2, shoot_pose_3)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
-    }
-
-    public Path grab1start() {
-        return Paths.curve(startPose, grab1startControl1, grab1start)
-                .linear(startPose, grab1start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
-    }
-
-    public Path grab1end() {
-        return Paths.line(grab1start, grab1end).tangent()
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
-    }
-
-    public Path grab1end2() {
-        return Paths.line(grab1end, grab1end2).reverseTangent()
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.5));
     }
 
     public Path shoot3curve() {
-        return Paths.curve(grab1end2, shoot3curveControl1, shoot3curve).reverseTangent()
+        return Paths.curve(gp2_end2, shoot3curveControl1, shoot3curve)
+                .linear(gp2_end2, shoot3curve)
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
     }
 
-    private Path gp2ToAlternateShoot() {
-        return Paths.line(gp2_end, grab1end2).reverseTangent()
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+    public Path graboFlower() {
+        return Paths.line(shoot3curve, graboFlower)
+                .tangent()
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+    }
+
+    public Path graboFlower2() {
+        return Paths.line(graboFlower, graboFlower2)
+                .reverseTangent()
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.5));
     }
 
     public Path park() {
-        return Paths.curve(shoot3curve, parkControl1, parkPose)
-                .linear(shoot3curve, parkPose);
+        return Paths.curve(graboFlower2, parkControl1, parkPose)
+                .linear(graboFlower2, parkPose)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+    }
+
+    private static double wrap180(double angleDeg) {
+        while (angleDeg > 180.0) {
+            angleDeg -= 360.0;
+        }
+        while (angleDeg < -180.0) {
+            angleDeg += 360.0;
+        }
+        return angleDeg;
+    }
+
+    private static double angleDegToServoPosition(double angleDeg) {
+        double rawPos = RobotConstants.SERVO_FORWARD_0_POS + (angleDeg * RobotConstants.POS_PER_DEGREE);
+        return Math.max(RobotConstants.SERVO_LEFT_180_POS,
+                Math.min(RobotConstants.SERVO_RIGHT_180_POS, rawPos));
+    }
+
+    private static double servoPosToAngleDeg(double servoPos) {
+        return (servoPos - RobotConstants.SERVO_FORWARD_0_POS) / RobotConstants.POS_PER_DEGREE;
+    }
+
+    private static double selectClosestServoBranch(double angleDeg, double preferredServoPos) {
+        double wrapped = wrap180(angleDeg);
+        double primaryPos = angleDegToServoPosition(wrapped);
+        double alternateAngle = (wrapped >= 0.0) ? (wrapped - 360.0) : (wrapped + 360.0);
+        if (Math.abs(alternateAngle) <= 185.0) {
+            double alternatePos = angleDegToServoPosition(alternateAngle);
+            if (Math.abs(alternatePos - preferredServoPos) < Math.abs(primaryPos - preferredServoPos)) {
+                return alternatePos;
+            }
+        }
+        return primaryPos;
+    }
+
+    private static double calculateServoPositionForTarget(
+            Pose robotPose, double targetX, double targetY, double preferredServoPos) {
+        double robotHeadingDeg = Math.toDegrees(robotPose.heading());
+        double fieldTargetAngleDeg = Math.toDegrees(Math.atan2(targetY - robotPose.y(), targetX - robotPose.x()));
+        double deltaDeg = wrap180(robotHeadingDeg - fieldTargetAngleDeg);
+        return selectClosestServoBranch(deltaDeg, preferredServoPos);
+    }
+
+    /**
+     * Calculates the turret servo position from live field position (follower.pose())
+     * combined with the Limelight horizontal distance when tags are visible.
+     */
+    private double calculateLiveOppositeHiveServoPos(double preferredServoPos) {
+        Pose pose = follower.pose();
+        double robotHeadingDeg = Math.toDegrees(pose.heading());
+        double dxField = OPPOSITE_HIVE_X - pose.x();
+        double dyField = OPPOSITE_HIVE_Y - pose.y();
+        double fieldTargetAngleDeg = Math.toDegrees(Math.atan2(dyField, dxField));
+
+        if (limelightFloorDistanceIn > 0.0) {
+            double wallDistY = Math.abs(dyField);
+            if (limelightFloorDistanceIn > wallDistY) {
+                double lateralMag = Math.sqrt((limelightFloorDistanceIn * limelightFloorDistanceIn) - (wallDistY * wallDistY));
+                double dxFromDistance = (dxField >= 0.0) ? lateralMag : -lateralMag;
+                double distTargetAngleDeg = Math.toDegrees(Math.atan2(dyField, dxFromDistance));
+                // Blend field-pose angle with Limelight-distance-derived angle
+                double blendedFieldAngle = fieldTargetAngleDeg + 0.5 * wrap180(distTargetAngleDeg - fieldTargetAngleDeg);
+                return selectClosestServoBranch(robotHeadingDeg - blendedFieldAngle, preferredServoPos);
+            }
+        }
+        return selectClosestServoBranch(robotHeadingDeg - fieldTargetAngleDeg, preferredServoPos);
+    }
+
+    private static double estimateDiagonalDistanceFromTy(double tyDeg) {
+        double elevationDeg = RobotConstants.MOUNT_ANGLE_DEG + tyDeg;
+        if (elevationDeg <= 0.0 || elevationDeg >= 90.0) {
+            return -1.0;
+        }
+        double sinVal = Math.sin(Math.toRadians(elevationDeg));
+        return sinVal > 1e-3
+                ? (RobotConstants.TARGET_HEIGHT_IN - RobotConstants.CAMERA_HEIGHT_IN) / sinVal
+                : -1.0;
+    }
+
+    private static double estimateFloorDistance(double diagonalDistanceIn, double tyDeg) {
+        if (diagonalDistanceIn <= 0.0 || !Double.isFinite(tyDeg)) {
+            return -1.0;
+        }
+        double elevationRad = Math.toRadians(RobotConstants.MOUNT_ANGLE_DEG + tyDeg);
+        return diagonalDistanceIn * Math.cos(elevationRad);
+    }
+
+    private void clearDetectedTags() {
+        goalDetected = false;
+        audienceTagsVisible = false;
+        scoringTagsVisible = false;
+        goalTagCount = 0;
+        detectedGoalTagIds = "None";
+        limelightDistanceIn = -1.0;
+        limelightFloorDistanceIn = -1.0;
+        lastAvgRedTyDeg = Double.NaN;
     }
 
     private void observeRedTags() {
         cameraFrameValid = false;
-        if (limelight == null || !limelight.isConnected()) {
-            audienceTagsVisible = false;
-            scoringTagsVisible = false;
+        if (limelight == null) {
+            limelightConnected = false;
+            cameraStatus = "NO LIMELIGHT";
+            clearDetectedTags();
+            return;
+        }
+
+        limelightConnected = limelight.isConnected();
+        if (!limelightConnected) {
+            cameraStatus = "DISCONNECTED";
+            clearDetectedTags();
             return;
         }
 
         LLResult result = limelight.getLatestResult();
         long now = System.nanoTime();
         long maxAgeNanos = RobotConstants.MAX_FRAME_AGE_MS * 1_000_000L;
-        if (result == null || result.getPipelineIndex() != RobotConstants.APRILTAG_PIPELINE
-                || result.getStaleness() >= RobotConstants.MAX_FRAME_AGE_MS
-                || !Double.isFinite(result.getTimestamp())) {
-            audienceTagsVisible = false;
-            scoringTagsVisible = false;
+        if (result == null) {
+            cameraStatus = "WAITING FOR FRAME";
+            clearDetectedTags();
+            return;
+        }
+        if (result.getPipelineIndex() != RobotConstants.APRILTAG_PIPELINE) {
+            cameraStatus = "WRONG PIPELINE (" + result.getPipelineIndex() + ")";
+            clearDetectedTags();
+            return;
+        }
+        if (result.getStaleness() >= RobotConstants.MAX_FRAME_AGE_MS || !Double.isFinite(result.getTimestamp())) {
+            cameraStatus = "STALE FRAME";
+            clearDetectedTags();
             return;
         }
 
         cameraFrameValid = true;
         if (result.getTimestamp() == lastCameraTimestamp) {
             if (now - lastFrameNanos >= maxAgeNanos) {
-                audienceTagsVisible = false;
-                scoringTagsVisible = false;
+                cameraStatus = "STALE FRAME";
                 cameraFrameValid = false;
+                clearDetectedTags();
             }
             return;
         }
 
         audienceTagsVisible = false;
         scoringTagsVisible = false;
+        double sumRedTy = 0.0;
+        int redTagCount = 0;
+        StringBuilder tagIds = new StringBuilder();
         for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
             int id = tag.getFiducialId();
-            scoringTagsVisible |= id >= 30 && id <= 33;
-            audienceTagsVisible |= id >= 34 && id <= 37;
+            boolean isRedScoring = id >= 30 && id <= 33;
+            boolean isRedAudience = id >= 34 && id <= 37;
+            scoringTagsVisible |= isRedScoring;
+            audienceTagsVisible |= isRedAudience;
+            if (isRedScoring || isRedAudience) {
+                if (tagIds.length() > 0) {
+                    tagIds.append(", ");
+                }
+                tagIds.append(id);
+                if (Double.isFinite(tag.getTargetYDegrees())) {
+                    sumRedTy += tag.getTargetYDegrees();
+                    redTagCount++;
+                }
+            }
+        }
+        goalTagCount = redTagCount;
+        goalDetected = audienceTagsVisible || scoringTagsVisible;
+        detectedGoalTagIds = (tagIds.length() > 0) ? tagIds.toString() : "None";
+        cameraStatus = goalDetected ? "GOAL DETECTED" : "NO GOAL IN VIEW";
+        if (redTagCount > 0) {
+            lastAvgRedTyDeg = sumRedTy / redTagCount;
+            limelightDistanceIn = estimateDiagonalDistanceFromTy(lastAvgRedTyDeg);
+            limelightFloorDistanceIn = estimateFloorDistance(limelightDistanceIn, lastAvgRedTyDeg);
+        } else {
+            lastAvgRedTyDeg = Double.NaN;
+            limelightDistanceIn = -1.0;
+            limelightFloorDistanceIn = -1.0;
         }
         if (audienceTagsVisible) {
             lastAudienceSeenNanos = now;
@@ -197,10 +347,103 @@ public class AutoRedConditional extends OpMode {
                 .setDone(() -> true);
     }
 
-    private Command captureShoot2TagState() {
+    private void applyLiveTurretPosition(double targetServoPos) {
+        shooter.setTurretPosition(targetServoPos);
+        if (aimController != null) {
+            aimController.setTurretAngleDeg(servoPosToAngleDeg(targetServoPos));
+        }
+    }
+
+    /**
+     * Continuously tracks the opposite hive from follower.pose() (+ Limelight distance when visible)
+     * while driving a path so the turret is already pre-aimed before the robot stops.
+     */
+    private Command trackOppositeHiveDuringDrive(Path path) {
         return Command.build()
-                .setStart(() -> scoringVisibleAfterShoot2 = isRedHiveCurrentlyUp())
-                .setDone(() -> true);
+                .setStart(() -> {
+                    follower.follow(path);
+                    double livePos = calculateLiveOppositeHiveServoPos(shooter.turretSPos);
+                    applyLiveTurretPosition(livePos);
+                    turretAimStatus = "DRIVING PRE-AIM";
+                })
+                .setExecute(() -> {
+                    double livePos = calculateLiveOppositeHiveServoPos(shooter.turretSPos);
+                    applyLiveTurretPosition(livePos);
+                })
+                .setDone(follower::atParametricEnd);
+    }
+
+    /**
+     * Refines turret alignment at the shooting stop using live Limelight tracking (TurretAimController),
+     * field-position + Limelight-distance calculation, and +/-180 deg seam unwrapping.
+     */
+    private Command aimTurretWithLimelight(double timeoutSeconds) {
+        long timeoutNanos = (long) (timeoutSeconds * 1_000_000_000L);
+        long[] startNanos = new long[1];
+        long[] lastFlipNanos = new long[1];
+        boolean[] aligned = new boolean[1];
+
+        return Command.build()
+                .setStart(() -> {
+                    startNanos[0] = System.nanoTime();
+                    lastFlipNanos[0] = 0L;
+                    aligned[0] = false;
+                    double livePreAim = calculateLiveOppositeHiveServoPos(shooter.turretSPos);
+                    applyLiveTurretPosition(livePreAim);
+                    turretAimStatus = "AIMING";
+                })
+                .setExecute(() -> {
+                    long now = System.nanoTime();
+                    if (aimController == null) {
+                        aligned[0] = true;
+                        return;
+                    }
+                    TurretAimController.AimStatus status = aimController.update();
+                    shooter.turretSPos = status.servoPosition;
+                    turretAimStatus = status.statusText;
+                    lastAimTxDeg = status.hasTarget ? status.centerTxDeg : Double.NaN;
+
+                    if (status.hasTarget) {
+                        if (status.distanceIn > 0.0) {
+                            limelightDistanceIn = status.distanceIn;
+                            if (Double.isFinite(status.centerTyDeg)) {
+                                limelightFloorDistanceIn = estimateFloorDistance(status.distanceIn, status.centerTyDeg);
+                            }
+                        }
+
+                        // If the servo is pinned at +/-180 deg stop while error pushes further past the stop,
+                        // unwrap to the opposite +/-180 deg branch so it can continue tracking.
+                        boolean canFlip = (now - lastFlipNanos[0]) > 600_000_000L;
+                        if (canFlip && status.servoPosition <= RobotConstants.SERVO_LEFT_180_POS + SEAM_GUARD_MARGIN
+                                && status.centerTxDeg < -RobotConstants.DEADBAND_DEG) {
+                            double unwrappedDeg = servoPosToAngleDeg(status.servoPosition) + 360.0 + status.centerTxDeg;
+                            applyLiveTurretPosition(angleDegToServoPosition(unwrappedDeg));
+                            lastFlipNanos[0] = now;
+                            turretAimStatus = "UNWRAP RIGHT";
+                            aligned[0] = false;
+                            return;
+                        }
+                        if (canFlip && status.servoPosition >= RobotConstants.SERVO_RIGHT_180_POS - SEAM_GUARD_MARGIN
+                                && status.centerTxDeg > RobotConstants.DEADBAND_DEG) {
+                            double unwrappedDeg = servoPosToAngleDeg(status.servoPosition) - 360.0 + status.centerTxDeg;
+                            applyLiveTurretPosition(angleDegToServoPosition(unwrappedDeg));
+                            lastFlipNanos[0] = now;
+                            turretAimStatus = "UNWRAP LEFT";
+                            aligned[0] = false;
+                            return;
+                        }
+
+                        aligned[0] = status.aligned;
+                    } else {
+                        // No tag in view yet: keep updating from field pose and scan gently +/-15 deg if needed
+                        double elapsedSec = (now - startNanos[0]) / 1_000_000_000.0;
+                        double baseAngleDeg = servoPosToAngleDeg(calculateLiveOppositeHiveServoPos(shooter.turretSPos));
+                        double scanOffsetDeg = (elapsedSec > 0.25) ? 15.0 * Math.sin((elapsedSec - 0.25) * Math.PI * 2.0) : 0.0;
+                        applyLiveTurretPosition(angleDegToServoPosition(baseAngleDeg + scanOffsetDeg));
+                        aligned[0] = false;
+                    }
+                })
+                .setDone(() -> aligned[0] || (System.nanoTime() - startNanos[0] >= timeoutNanos));
     }
 
     private Command chooseRoute(BooleanSupplier chooseCurrent, Command currentRoute, Command alternateRoute) {
@@ -215,51 +458,49 @@ public class AutoRedConditional extends OpMode {
                 .setEnd(endCondition -> selected[0].end(endCondition));
     }
 
-    private Command autoRoutine() {
-        Command routeAfterShoot2 = sequential(
-                parallel(follow(follower, gp2_curve()), shooterCommands.intakeOn()),
-                follow(follower, gp2()),
-                shooterCommands.wait(0.6),
-                chooseRoute(
-                        () -> scoringVisibleAfterShoot2,
-                        sequential(
-                                follow(follower, gp2_2()),
-                                follow(follower, shoot3()),
-                                shooterCommands.shoot(),
-                                shooterCommands.wait(1.0)
-                        ),
-                        sequential(
-                                follow(follower, gp2ToAlternateShoot()),
-                                follow(follower, shoot3curve()),
-                                shooterCommands.shoot(),
-                                shooterCommands.wait(1.0),
-                                follow(follower, park())
-                        )
+    private Command oppositeHiveAfterGp2() {
+        return sequential(
+                trackOppositeHiveDuringDrive(shoot3curve()),
+                aimTurretWithLimelight(1.4),
+                shooterCommands.spinUp(1050, 1280, 0.6),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0),
+                parallel(trackOppositeHiveDuringDrive(graboFlower()), shooterCommands.intakeOn()),
+                shooterCommands.wait(0.4),
+                trackOppositeHiveDuringDrive(graboFlower2()),
+                aimTurretWithLimelight(1.4),
+                shooterCommands.spinUp(1050, 1280, 0.6),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0),
+                parallel(
+                        follow(follower, park()),
+                        shooterCommands.setTurretPosition(RobotConstants.SERVO_FORWARD_0_POS)
                 )
         );
+    }
 
-        Command gp1ThenCheckRoute = sequential(
+    private Command autoRoutine() {
+        Command gp1ThenOppositeRoute = sequential(
                 parallel(follow(follower, gp1_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp1()),
                 shooterCommands.wait(0.4),
                 follow(follower, shoot2()),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
-                captureShoot2TagState(),
                 shooterCommands.lowerFlower(),
-                routeAfterShoot2
+                parallel(follow(follower, gp2_curve()), shooterCommands.intakeOn()),
+                follow(follower, gp2()),
+                shooterCommands.wait(0.6),
+                follow(follower, gp2_2()),
+                oppositeHiveAfterGp2()
         );
 
         Command skipToGp2AlternateRoute = sequential(
                 parallel(follow(follower, grab1start()), shooterCommands.intakeOn()),
-                follow(follower, grab1end()),
+                follow(follower, gp2()),
                 shooterCommands.wait(0.6),
-                follow(follower, grab1end2()),
-                follow(follower, shoot3curve()),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
-                follow(follower, park())
-                // Next flower path and follow-up shot await its coordinates.
+                follow(follower, gp2_2()),
+                oppositeHiveAfterGp2()
         );
 
         return sequential(
@@ -270,10 +511,36 @@ public class AutoRedConditional extends OpMode {
                 captureOpeningTagState(),
                 chooseRoute(
                         () -> audienceVisibleAfterOpening,
-                        gp1ThenCheckRoute,
+                        gp1ThenOppositeRoute,
                         skipToGp2AlternateRoute
                 )
         );
+    }
+
+    private void updateCameraTelemetry() {
+        Pose pose = follower.pose();
+        telemetry.addData("Camera status", cameraStatus);
+        telemetry.addData("Limelight connected", limelightConnected);
+        telemetry.addData("Camera frame valid", cameraFrameValid);
+        telemetry.addData("Goal detected", goalDetected);
+        telemetry.addData("Goal tag count", goalTagCount);
+        telemetry.addData("Goal tag IDs", detectedGoalTagIds);
+        telemetry.addData("Audience tags visible", audienceTagsVisible);
+        telemetry.addData("Scoring tags visible", scoringTagsVisible);
+        telemetry.addData("Hive up after opening shot", audienceVisibleAfterOpening);
+        telemetry.addData("Limelight distance (in)", limelightDistanceIn > 0
+                ? String.format("%.1f", limelightDistanceIn) : "Unavailable");
+        telemetry.addData("Limelight floor dist (in)", limelightFloorDistanceIn > 0
+                ? String.format("%.1f", limelightFloorDistanceIn) : "Unavailable");
+        telemetry.addData("Turret aim status", turretAimStatus);
+        telemetry.addData("Turret live pos", "%.3f (%.1f deg)",
+                shooter.turretSPos, servoPosToAngleDeg(shooter.turretSPos));
+        telemetry.addData("Turret TX (deg)", Double.isFinite(lastAimTxDeg)
+                ? String.format("%.2f", lastAimTxDeg) : "N/A");
+        telemetry.addData("Robot pose", "(%.1f, %.1f, %.1f deg)",
+                pose.x(), pose.y(), Math.toDegrees(pose.heading()));
+        telemetry.addData("Static Shoot3 / Flower2 pos", "%.3f / %.3f", shoot3TurretPos, graboFlower2TurretPos);
+        telemetry.update();
     }
 
     @Override
@@ -285,10 +552,15 @@ public class AutoRedConditional extends OpMode {
 
         shooter = new Shooter(hardwareMap);
         shooterCommands = new ShooterCommands(shooter);
+        aimController = new TurretAimController(hardwareMap, TurretAimController.AllianceTarget.RED_HIVES);
         limelight = hardwareMap.get(Limelight3A.class, RobotConstants.LIMELIGHT_NAME);
-        limelight.setPollRateHz(RobotConstants.LIMELIGHT_POLL_RATE_HZ);
-        limelight.pipelineSwitch(RobotConstants.APRILTAG_PIPELINE);
-        limelight.start();
+        aimController.start();
+    }
+
+    @Override
+    public void init_loop() {
+        observeRedTags();
+        updateCameraTelemetry();
     }
 
     @Override
@@ -303,19 +575,13 @@ public class AutoRedConditional extends OpMode {
         follower.update();
         observeRedTags();
         Scheduler.execute();
-
-        telemetry.addData("Audience tags visible", audienceTagsVisible);
-        telemetry.addData("Scoring tags visible", scoringTagsVisible);
-        telemetry.addData("Audience tags after opening shot", audienceVisibleAfterOpening);
-        telemetry.addData("Scoring tags after shoot2", scoringVisibleAfterShoot2);
-        telemetry.addData("Camera frame valid", cameraFrameValid);
-        telemetry.update();
+        updateCameraTelemetry();
     }
 
     @Override
     public void stop() {
-        if (limelight != null) {
-            limelight.stop();
+        if (aimController != null) {
+            aimController.stop();
         }
     }
 }
