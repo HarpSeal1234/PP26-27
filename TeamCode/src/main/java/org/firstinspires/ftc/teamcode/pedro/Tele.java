@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedro;
 import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheel2PIDF;
 import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheelPIDF;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -11,7 +12,7 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
-
+@Disabled
 // small * 1.6 = big
 @TeleOp(name = "Tele",group = "Linear OpMode")
 public class Tele extends LinearOpMode {
