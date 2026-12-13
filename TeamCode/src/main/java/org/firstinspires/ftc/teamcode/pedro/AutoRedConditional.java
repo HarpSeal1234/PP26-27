@@ -28,7 +28,6 @@ public class AutoRedConditional extends OpMode {
     private TurretAimController aimController;
     private Limelight3A limelight;
 
-    private static final long TAG_LATCH_WINDOW_NANOS = 750_000_000L;
     private static final double OPPOSITE_HIVE_X = 46.5;
     private static final double OPPOSITE_HIVE_Y = 0.0;
     private static final double SEAM_GUARD_MARGIN = 0.006;
@@ -37,7 +36,8 @@ public class AutoRedConditional extends OpMode {
     private boolean goalDetected;
     private boolean audienceTagsVisible;
     private boolean scoringTagsVisible;
-    private boolean audienceVisibleAfterOpening;
+    private boolean scoringTagsVisibleAtShoot2;
+    private boolean scoringTagFrameValidAtShoot2;
     private boolean cameraFrameValid;
     private int goalTagCount;
     private String detectedGoalTagIds = "None";
@@ -49,8 +49,6 @@ public class AutoRedConditional extends OpMode {
     private double lastAimTxDeg = Double.NaN;
     private double lastCameraTimestamp = Double.NaN;
     private long lastFrameNanos;
-    private long lastAudienceSeenNanos;
-    private long lastScoringSeenNanos;
 
     private final PoseFactory p = PoseFactory.degrees();
     private final Pose startPose = p.of(55, 10, 90);
@@ -67,6 +65,7 @@ public class AutoRedConditional extends OpMode {
     private final Pose grab1startControl1 = p.of(50.0752, 43.2982, 0);
     private final Pose shoot3curve = p.of(47, 119, 90);
     private final Pose shoot3curveControl1 = p.of(16.774, 83.7766, 0);
+    private final Pose shoot3FromGp2StartControl = p.of(25, 83.8, 0);
     private final Pose graboFlower = p.of(47, 130, 90);
     private final Pose graboFlower2 = p.of(47, 120, 90);
     private final Pose parkPose = p.of(12.5599, 92.3057, 0);
@@ -82,7 +81,7 @@ public class AutoRedConditional extends OpMode {
     public Path gp1_curve() {
         return Paths.curve(startPose, gp1_cp, gp1_start)
                 .linear(startPose, gp1_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
     }
 
     public Path gp1() {
@@ -94,13 +93,13 @@ public class AutoRedConditional extends OpMode {
     public Path shoot2() {
         return Paths.curve(gp1_end, shoot_pose_2_cp, shoot_pose_2)
                 .linear(gp1_end, shoot_pose_2)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
     }
 
     public Path gp2_curve() {
         return Paths.curve(shoot_pose_2, gp2_cp, gp2_start)
                 .linear(shoot_pose_2, gp2_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.8));
     }
 
     public Path grab1start() {
@@ -112,7 +111,7 @@ public class AutoRedConditional extends OpMode {
     public Path gp2() {
         return Paths.line(gp2_start, gp2_end)
                 .constant(gp2_start)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.4));
     }
 
     public Path gp2_2() {
@@ -124,13 +123,19 @@ public class AutoRedConditional extends OpMode {
     public Path shoot3curve() {
         return Paths.curve(gp2_end2, shoot3curveControl1, shoot3curve)
                 .linear(gp2_end2, shoot3curve)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.9));
+    }
+
+    public Path shoot3FromGp2Start() {
+        return Paths.curve(gp2_start, shoot3FromGp2StartControl, shoot3curve)
+                .linear(gp2_start, shoot3curve)
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.8));
     }
 
     public Path graboFlower() {
         return Paths.line(shoot3curve, graboFlower)
                 .tangent()
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.35));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.7));
     }
 
     public Path graboFlower2() {
@@ -142,7 +147,7 @@ public class AutoRedConditional extends OpMode {
     public Path park() {
         return Paths.curve(graboFlower2, parkControl1, parkPose)
                 .linear(graboFlower2, parkPose)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.75));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.85));
     }
 
     private static double wrap180(double angleDeg) {
@@ -321,29 +326,16 @@ public class AutoRedConditional extends OpMode {
             limelightDistanceIn = -1.0;
             limelightFloorDistanceIn = -1.0;
         }
-        if (audienceTagsVisible) {
-            lastAudienceSeenNanos = now;
-        }
-        if (scoringTagsVisible) {
-            lastScoringSeenNanos = now;
-        }
-
         lastCameraTimestamp = result.getTimestamp();
         lastFrameNanos = now;
     }
 
-    private boolean isRedHiveCurrentlyUp() {
-        long now = System.nanoTime();
-        boolean audienceUp = audienceTagsVisible
-                || (lastAudienceSeenNanos > 0 && now - lastAudienceSeenNanos <= TAG_LATCH_WINDOW_NANOS);
-        boolean scoringUp = scoringTagsVisible
-                || (lastScoringSeenNanos > 0 && now - lastScoringSeenNanos <= TAG_LATCH_WINDOW_NANOS);
-        return audienceUp || scoringUp;
-    }
-
-    private Command captureOpeningTagState() {
+    private Command captureTagStateAtShoot2() {
         return Command.build()
-                .setStart(() -> audienceVisibleAfterOpening = isRedHiveCurrentlyUp())
+                .setStart(() -> {
+                    scoringTagFrameValidAtShoot2 = cameraFrameValid;
+                    scoringTagsVisibleAtShoot2 = cameraFrameValid && scoringTagsVisible;
+                })
                 .setDone(() -> true);
     }
 
@@ -359,15 +351,31 @@ public class AutoRedConditional extends OpMode {
      * while driving a path so the turret is already pre-aimed before the robot stops.
      */
     private Command trackOppositeHiveDuringDrive(Path path) {
+        return trackOppositeHiveDuringDrive(path, null);
+    }
+
+    private Command trackOppositeHiveDuringDrive(Path path, Double forcedPreferredServoPos) {
+        double[] preferredServoPos = new double[1];
         return Command.build()
                 .setStart(() -> {
                     follower.follow(path);
-                    double livePos = calculateLiveOppositeHiveServoPos(shooter.turretSPos);
+                    double currentServoPos = shooter.turretSPos;
+                    if (currentServoPos < RobotConstants.SERVO_LEFT_180_POS
+                            || currentServoPos > RobotConstants.SERVO_RIGHT_180_POS) {
+                        currentServoPos = RobotConstants.SERVO_FORWARD_0_POS;
+                    }
+                    preferredServoPos[0] = forcedPreferredServoPos != null
+                            ? forcedPreferredServoPos
+                            : currentServoPos;
+                    double livePos = calculateLiveOppositeHiveServoPos(preferredServoPos[0]);
                     applyLiveTurretPosition(livePos);
                     turretAimStatus = "DRIVING PRE-AIM";
                 })
                 .setExecute(() -> {
-                    double livePos = calculateLiveOppositeHiveServoPos(shooter.turretSPos);
+                    if (forcedPreferredServoPos == null) {
+                        preferredServoPos[0] = shooter.turretSPos;
+                    }
+                    double livePos = calculateLiveOppositeHiveServoPos(preferredServoPos[0]);
                     applyLiveTurretPosition(livePos);
                 })
                 .setDone(follower::atParametricEnd);
@@ -435,11 +443,11 @@ public class AutoRedConditional extends OpMode {
 
                         aligned[0] = status.aligned;
                     } else {
-                        // No tag in view yet: keep updating from field pose and scan gently +/-15 deg if needed
-                        double elapsedSec = (now - startNanos[0]) / 1_000_000_000.0;
-                        double baseAngleDeg = servoPosToAngleDeg(calculateLiveOppositeHiveServoPos(shooter.turretSPos));
-                        double scanOffsetDeg = (elapsedSec > 0.25) ? 15.0 * Math.sin((elapsedSec - 0.25) * Math.PI * 2.0) : 0.0;
-                        applyLiveTurretPosition(angleDegToServoPosition(baseAngleDeg + scanOffsetDeg));
+                        // No tag in view: hold the field-pose aim and preserve the current servo branch.
+                        double baseAngleDeg = servoPosToAngleDeg(
+                                calculateLiveOppositeHiveServoPos(shooter.turretSPos)
+                        );
+                        applyLiveTurretPosition(angleDegToServoPosition(baseAngleDeg));
                         aligned[0] = false;
                     }
                 })
@@ -461,11 +469,17 @@ public class AutoRedConditional extends OpMode {
     private Command oppositeHiveAfterGp2() {
         return sequential(
                 trackOppositeHiveDuringDrive(shoot3curve()),
+                shootAtOppositeHive()
+        );
+    }
+
+    private Command shootAtOppositeHive() {
+        return sequential(
                 aimTurretWithLimelight(1.4),
                 shooterCommands.spinUp(1050, 1280, 0.6),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
-                parallel(trackOppositeHiveDuringDrive(graboFlower()), shooterCommands.intakeOn()),
+                parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), shooterCommands.intakeOn()),
                 shooterCommands.wait(0.4),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
@@ -479,41 +493,47 @@ public class AutoRedConditional extends OpMode {
         );
     }
 
-    private Command autoRoutine() {
-        Command gp1ThenOppositeRoute = sequential(
-                parallel(follow(follower, gp1_curve()), shooterCommands.intakeOn()),
-                follow(follower, gp1()),
-                shooterCommands.wait(0.4),
-                follow(follower, shoot2()),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
+    private Command routeAfterShoot2ByTagVisibility() {
+        Command skipGp2Grab = sequential(
                 shooterCommands.lowerFlower(),
-                parallel(follow(follower, gp2_curve()), shooterCommands.intakeOn()),
+                trackOppositeHiveDuringDrive(gp2_curve()),
+                trackOppositeHiveDuringDrive(shoot3FromGp2Start()),
+                shootAtOppositeHive()
+        );
+
+        Command collectGp2 = sequential(
+                shooterCommands.lowerFlower(),
+                parallel(trackOppositeHiveDuringDrive(gp2_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp2()),
                 shooterCommands.wait(0.6),
                 follow(follower, gp2_2()),
                 oppositeHiveAfterGp2()
         );
 
-        Command skipToGp2AlternateRoute = sequential(
-                parallel(follow(follower, grab1start()), shooterCommands.intakeOn()),
-                follow(follower, gp2()),
-                shooterCommands.wait(0.6),
-                follow(follower, gp2_2()),
-                oppositeHiveAfterGp2()
+        return chooseRoute(
+                () -> scoringTagFrameValidAtShoot2 && scoringTagsVisibleAtShoot2,
+                skipGp2Grab,
+                collectGp2
+        );
+    }
+
+    private Command autoRoutine() {
+        Command gp1ThenShoot2 = sequential(
+                parallel(follow(follower, gp1_curve()), shooterCommands.intakeOn()),
+                follow(follower, gp1()),
+                shooterCommands.wait(0.4),
+                follow(follower, shoot2()),
+                captureTagStateAtShoot2(),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0),
+                routeAfterShoot2ByTagVisibility()
         );
 
         return sequential(
                 parallel(shooterCommands.spinUp(1050, 1280)),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
-                shooterCommands.wait(2.0),
-                captureOpeningTagState(),
-                chooseRoute(
-                        () -> audienceVisibleAfterOpening,
-                        gp1ThenOppositeRoute,
-                        skipToGp2AlternateRoute
-                )
+                gp1ThenShoot2
         );
     }
 
@@ -527,7 +547,8 @@ public class AutoRedConditional extends OpMode {
         telemetry.addData("Goal tag IDs", detectedGoalTagIds);
         telemetry.addData("Audience tags visible", audienceTagsVisible);
         telemetry.addData("Scoring tags visible", scoringTagsVisible);
-        telemetry.addData("Hive up after opening shot", audienceVisibleAfterOpening);
+        telemetry.addData("Red scoring tags 30-33 visible at shoot2", scoringTagsVisibleAtShoot2);
+        telemetry.addData("Shoot2 tag frame valid", scoringTagFrameValidAtShoot2);
         telemetry.addData("Limelight distance (in)", limelightDistanceIn > 0
                 ? String.format("%.1f", limelightDistanceIn) : "Unavailable");
         telemetry.addData("Limelight floor dist (in)", limelightFloorDistanceIn > 0
@@ -565,8 +586,6 @@ public class AutoRedConditional extends OpMode {
 
     @Override
     public void start() {
-        lastAudienceSeenNanos = 0L;
-        lastScoringSeenNanos = 0L;
         schedule(autoRoutine());
     }
 
