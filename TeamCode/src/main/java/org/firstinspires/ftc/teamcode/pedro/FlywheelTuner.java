@@ -19,14 +19,16 @@ public class FlywheelTuner extends LinearOpMode {
     // CONTROLLER GAINS
     // ==========================================
 
-    private double kV = 0.0;
-    private double kP = 0.0;
+    private double kV = 0.005375;
+    private double kP = 0.000600;
+    /*private double kV = 0.00575;
+    private double kP = 0.0002;*/
 
     private double kVStep = 0.0001;
     private boolean fineKV = false;
 
     // Target velocity in encoder ticks/second
-    private double targetVelocity = 1000;
+    private double targetVelocity = 1200;
 
     private boolean enabled = false;
 
@@ -44,19 +46,16 @@ public class FlywheelTuner extends LinearOpMode {
 
         shooter.setDirection(DcMotorEx.Direction.REVERSE);
 
-
         // ==========================================
         // HARDWARE OPTION 2: SHOOTER TOP
         // Uncomment this block and comment out
         // OPTION 1 when testing shooterTop.
         // ==========================================
 
-        /*
-        shooter = hardwareMap.get(
+ /*       shooter = hardwareMap.get(
                 DcMotorEx.class, "shooterTop");
 
-        shooter.setDirection(DcMotorEx.Direction.FORWARD);
-        */
+        shooter.setDirection(DcMotorEx.Direction.FORWARD);*/
 
 
         // ==========================================
