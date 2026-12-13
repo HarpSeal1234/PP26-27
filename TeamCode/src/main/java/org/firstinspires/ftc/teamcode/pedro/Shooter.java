@@ -53,7 +53,7 @@ public class Shooter {
     }
     public void spinUp(){
         shooterMain.setVelocity(1000);
-        shooterTop.setVelocity(1200);
+        shooterTop.setVelocity(1100);
     }
     public void stopFlywheels() {
         shooterMain.setVelocity(0);

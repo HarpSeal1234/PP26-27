@@ -51,6 +51,7 @@ public class AutoRedConditionalKp extends OpMode {
     private double limelightFloorDistanceIn = -1.0;
     private double lastAvgRedTyDeg = Double.NaN;
     private double lastAimTxDeg = Double.NaN;
+    private String lastAimClusterName = "None";
     private double lastCameraTimestamp = Double.NaN;
     private long lastFrameNanos;
 
@@ -127,7 +128,7 @@ public class AutoRedConditionalKp extends OpMode {
     public Path shoot3curve() {
         return Paths.curve(gp2_end2, shoot3curveControl1, shoot3curve)
                 .linear(gp2_end2, shoot3curve)
-                .with(Constants.foresightConfig.maxPathSpeed.at(0.9));
+                .with(Constants.foresightConfig.maxPathSpeed.at(0.95));
     }
 
     public Path shoot3FromGp2Start() {
@@ -414,6 +415,7 @@ public class AutoRedConditionalKp extends OpMode {
                     kpShooter.turretSPos = status.servoPosition;
                     turretAimStatus = status.statusText;
                     lastAimTxDeg = status.hasTarget ? status.centerTxDeg : Double.NaN;
+                    lastAimClusterName = status.hasTarget ? status.clusterName : "None";
 
                     if (status.hasTarget) {
                         if (status.distanceIn > 0.0) {
@@ -484,7 +486,7 @@ public class AutoRedConditionalKp extends OpMode {
                 kpShooterCommands.shoot(),
                 kpShooterCommands.wait(1.0),
                 parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), kpShooterCommands.intakeOn()),
-                kpShooterCommands.wait(0.4),
+                kpShooterCommands.wait(1.2),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
                 kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY, 0.6),
@@ -497,27 +499,24 @@ public class AutoRedConditionalKp extends OpMode {
         );
     }
 
-    private Command routeAfterShoot2ByTagVisibility() {
-        Command skipGp2Grab = sequential(
+    private Command routeViaGp2StartToShoot3() {
+        return sequential(
                 kpShooterCommands.lowerFlower(),
                 trackOppositeHiveDuringDrive(gp2_curve()),
                 trackOppositeHiveDuringDrive(shoot3FromGp2Start()),
                 shootAtOppositeHive()
         );
+    }
 
-        Command collectGp2 = sequential(
-                kpShooterCommands.lowerFlower(),
-                parallel(trackOppositeHiveDuringDrive(gp2_curve()), kpShooterCommands.intakeOn()),
-                follow(follower, gp2()),
-                kpShooterCommands.wait(0.6),
-                follow(follower, gp2_2()),
-                oppositeHiveAfterGp2()
-        );
-
+    private Command shoot2AndChooseRoute() {
         return chooseRoute(
                 () -> scoringTagFrameValidAtShoot2 && scoringTagsVisibleAtShoot2,
-                skipGp2Grab,
-                collectGp2
+                sequential(
+                        kpShooterCommands.shoot(),
+                        kpShooterCommands.wait(1.0),
+                        routeViaGp2StartToShoot3()
+                ),
+                routeViaGp2StartToShoot3()
         );
     }
 
@@ -525,12 +524,11 @@ public class AutoRedConditionalKp extends OpMode {
         Command gp1ThenShoot2 = sequential(
                 parallel(follow(follower, gp1_curve()), kpShooterCommands.intakeOn()),
                 follow(follower, gp1()),
-                kpShooterCommands.wait(0.4),
+                kpShooterCommands.wait(0.8),
                 follow(follower, shoot2()),
-                captureTagStateAtShoot2(),
-                kpShooterCommands.shoot(),
                 kpShooterCommands.wait(1.0),
-                routeAfterShoot2ByTagVisibility()
+                captureTagStateAtShoot2(),
+                shoot2AndChooseRoute()
         );
 
         return sequential(
@@ -565,6 +563,7 @@ public class AutoRedConditionalKp extends OpMode {
         telemetry.addData("Turret aim status", turretAimStatus);
         telemetry.addData("Turret live pos", "%.3f (%.1f deg)",
                 kpShooter.turretSPos, servoPosToAngleDeg(kpShooter.turretSPos));
+        telemetry.addData("Turret aim cluster", lastAimClusterName);
         telemetry.addData("Turret TX (deg)", Double.isFinite(lastAimTxDeg)
                 ? String.format("%.2f", lastAimTxDeg) : "N/A");
         telemetry.addData("Robot pose", "(%.1f, %.1f, %.1f deg)",

@@ -3,7 +3,7 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.pedropathing.ivy.Command;
 
 public class ShooterCommands {
-    private static final double DEFAULT_SPINUP_TIMEOUT_SECONDS = 1.5;
+    private static final double DEFAULT_SPINUP_TIMEOUT_SECONDS = 3;
     private final Shooter shooter;
     public ShooterCommands(Shooter shooter) {
         this.shooter = shooter;

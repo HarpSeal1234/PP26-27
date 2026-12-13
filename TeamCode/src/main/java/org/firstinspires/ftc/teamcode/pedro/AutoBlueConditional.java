@@ -480,7 +480,7 @@ public class AutoBlueConditional extends OpMode {
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), shooterCommands.intakeOn()),
-                shooterCommands.wait(0.4),
+                shooterCommands.wait(0.8),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
                 shooterCommands.spinUp(1070, 1300, 0.6),
@@ -505,7 +505,7 @@ public class AutoBlueConditional extends OpMode {
                 shooterCommands.lowerFlower(),
                 parallel(trackOppositeHiveDuringDrive(gp2_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp2()),
-                shooterCommands.wait(0.6),
+                shooterCommands.wait(0.8),
                 follow(follower, gp2_2()),
                 oppositeHiveAfterGp2()
         );
@@ -521,7 +521,7 @@ public class AutoBlueConditional extends OpMode {
         Command gp1ThenShoot2 = sequential(
                 parallel(follow(follower, gp1_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp1()),
-                shooterCommands.wait(0.4),
+                shooterCommands.wait(0.8),
                 follow(follower, shoot2()),
                 captureTagStateAtShoot2(),
                 shooterCommands.shoot(),

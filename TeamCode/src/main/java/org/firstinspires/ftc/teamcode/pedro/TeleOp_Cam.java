@@ -1,6 +1,9 @@
 
 package org.firstinspires.ftc.teamcode.pedro;
 
+import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheel2PIDF;
+import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheelPIDF;
+
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -12,13 +15,13 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
 
-@TeleOp(name = "Tele_cam", group = "Linear OpMode")
+@TeleOp(name = "TeleOp Cam Red", group = "Linear OpMode")
 public class TeleOp_Cam extends LinearOpMode {
 
-    public PIDFCoefficients flywheelPIDF =
-            new PIDFCoefficients(1.8, 0.1, 0.5, 13.65);
-    public PIDFCoefficients flywheel2PIDF =
-            new PIDFCoefficients(7.25, 0.05, 0, 16.3);
+//    public PIDFCoefficients flywheelPIDF =
+//            new PIDFCoefficients(1.8, 0.1, 0.5, 13.65);
+//    public PIDFCoefficients flywheel2PIDF =
+//            new PIDFCoefficients(7.25, 0.05, 0, 16.3);
 
     public DcMotor rf = null;
     public DcMotor rb = null;
@@ -62,11 +65,8 @@ public class TeleOp_Cam extends LinearOpMode {
     private TurretAimController aimController;
     private final ElapsedTime noTargetTimer = new ElapsedTime();
 
-    // NEW: Alliance selection
-    private TurretAimController.AllianceTarget allianceTarget =
+    private final TurretAimController.AllianceTarget allianceTarget =
             TurretAimController.AllianceTarget.RED_HIVES;
-
-    private boolean previousAllianceButton = false;
 
     @Override
     public void runOpMode() {
@@ -112,7 +112,7 @@ public class TeleOp_Cam extends LinearOpMode {
         turretS.setPosition(turretSPos);
 
         // NEW: Initialize the aiming controller
-        // Starts with RED alliance
+        // Fixed red alliance target
         aimController = new TurretAimController(
                 hardwareMap, allianceTarget
         );
@@ -133,8 +133,8 @@ public class TeleOp_Cam extends LinearOpMode {
 
             // SHOOTER CONTROLS
             if (gamepad2.dpad_left) {
-                velocity = 1000;
-                velocity2 = 1250;
+                velocity = 1180;
+                velocity2 = 1230;
             } else if (gamepad2.dpad_right) {
                 velocity = 0;
                 velocity2 = 0;
@@ -142,9 +142,9 @@ public class TeleOp_Cam extends LinearOpMode {
                 velocity = velocity + 1;
             } else if (gamepad2.dpad_down) {
                 velocity = velocity - 1;
-            } else if (gamepad2.x) {
+            } else if (gamepad2.a) {
                 velocity2 = velocity2 + 1;
-            } else if (gamepad2.y) {
+            }else if (gamepad2.b) {
                 velocity2 = velocity2 - 1;
             }
 
@@ -170,17 +170,18 @@ public class TeleOp_Cam extends LinearOpMode {
             if (gamepad2.right_bumper) {
                 intake2.setPower(0.8);
                 intake1.setPower(0.8);
-                intakeOn = true;
+//                intakeOn = true;
             } else if (gamepad2.left_bumper) {
                 intake2.setPower(0);
+                intakeOn = true;
             } else if (gamepad2.right_trigger > 0.12) {
                 intake2.setPower(-0.8);
             }
 
             // FLOWER CONTROLS
-            if (gamepad2.a) {
+            if (gamepad2.x) {
                 flower.setPosition(flowerUpPos);
-            } else if (gamepad2.b) {
+            } else if (gamepad2.y) {
                 flower.setPosition(flowerDownPos);
             }
 
@@ -209,30 +210,6 @@ public class TeleOp_Cam extends LinearOpMode {
                 intakeTimer.reset();
                 intakeStatus = INTAKE_STATUS.INTAKE_STOPPED;
             }
-
-            // NEW: ALLIANCE TOGGLE
-            // Press A + Y simultaneously on gamepad1
-            boolean allianceButton =
-                    gamepad1.a && gamepad1.y;
-
-            if (allianceButton && !previousAllianceButton) {
-
-                if (allianceTarget ==
-                        TurretAimController.AllianceTarget.RED_HIVES) {
-
-                    allianceTarget =
-                            TurretAimController.AllianceTarget.BLUE_HIVES;
-
-                } else {
-
-                    allianceTarget =
-                            TurretAimController.AllianceTarget.RED_HIVES;
-                }
-
-                aimController.setAllianceTarget(allianceTarget);
-            }
-
-            previousAllianceButton = allianceButton;
 
             // MANUAL TURRET ADJUSTMENT
             // The controller's internal position is updated too.
@@ -288,15 +265,12 @@ public class TeleOp_Cam extends LinearOpMode {
             lb.setPower(Range.clip(lbP, -1, 1));
 
             // TELEMETRY
-            telemetry.addData("velocity", velocity);
-            telemetry.addData("velocity2", velocity2);
+
             telemetry.addData("intake1", intake1.getVelocity());
             telemetry.addData("intake on?", intakeOn);
             telemetry.addData("intake status", intakeStatus);
 
-            telemetry.addData("Alliance",
-                    allianceTarget == TurretAimController.AllianceTarget.RED_HIVES
-                            ? "RED" : "BLUE");
+            telemetry.addData("Alliance", "RED");
 
             telemetry.addData("Aim Status", aimStatus.statusText);
             telemetry.addData("Limelight Connected", aimStatus.connected);
@@ -309,7 +283,8 @@ public class TeleOp_Cam extends LinearOpMode {
             telemetry.addData("Distance (in)", aimStatus.distanceIn);
             telemetry.addData("Turret Angle", aimStatus.turretAngleDeg);
             telemetry.addData("Turret Servo", aimStatus.servoPosition);
-
+            telemetry.addData("velocity", shooterMain.getVelocity());
+            telemetry.addData("velocity2", shooterTop.getVelocity());
             telemetry.update();
         }
 
