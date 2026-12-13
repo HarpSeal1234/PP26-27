@@ -11,7 +11,7 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
-@TeleOp(name = "new Tele_cam", group = "Linear OpMode")
+@TeleOp(name = "Updated TeleOp Cam Red", group = "Linear OpMode")
 public class UpdatedTeleOp_Cam extends LinearOpMode {
 
     public DcMotor rf = null;
@@ -87,10 +87,8 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
     private TurretAimController aimController;
     private final ElapsedTime noTargetTimer = new ElapsedTime();
 
-    private TurretAimController.AllianceTarget allianceTarget =
+    private final TurretAimController.AllianceTarget allianceTarget =
             TurretAimController.AllianceTarget.RED_HIVES;
-
-    private boolean previousAllianceButton = false;
 
     // ==========================================
     // MAIN
@@ -370,32 +368,6 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
             }
 
             // ==========================================
-            // ALLIANCE TOGGLE
-            // Press A + Y simultaneously on gamepad1
-            // ==========================================
-
-            boolean allianceButton = gamepad1.a && gamepad1.y;
-
-            if (allianceButton && !previousAllianceButton) {
-
-                if (allianceTarget ==
-                        TurretAimController.AllianceTarget.RED_HIVES) {
-
-                    allianceTarget =
-                            TurretAimController.AllianceTarget.BLUE_HIVES;
-
-                } else {
-
-                    allianceTarget =
-                            TurretAimController.AllianceTarget.RED_HIVES;
-                }
-
-                aimController.setAllianceTarget(allianceTarget);
-            }
-
-            previousAllianceButton = allianceButton;
-
-            // ==========================================
             // MANUAL TURRET ADJUSTMENT
             // ==========================================
 
@@ -495,10 +467,7 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
             telemetry.addData("Intake Status", intakeStatus);
 
             telemetry.addLine("");
-            telemetry.addData("Alliance",
-                    allianceTarget ==
-                            TurretAimController.AllianceTarget.RED_HIVES
-                            ? "RED" : "BLUE");
+            telemetry.addData("Alliance", "RED");
 
             telemetry.addData("Aim Status", aimStatus.statusText);
             telemetry.addData("Limelight Connected", aimStatus.connected);
