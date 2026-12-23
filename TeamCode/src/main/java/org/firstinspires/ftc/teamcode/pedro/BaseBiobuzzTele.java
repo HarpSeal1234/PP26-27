@@ -1,7 +1,8 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
-
+@Disabled
 public abstract class BaseBiobuzzTele extends LinearOpMode {
     private final TurretAimController.AllianceTarget allianceTarget;
     private final String allianceLabel;
