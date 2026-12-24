@@ -18,7 +18,6 @@ import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
-import java.util.function.BooleanSupplier;
 
 @Autonomous(name = "Auto Blue Conditional", group = "Autonomous")
 public class AutoBlueConditional extends OpMode {
@@ -36,8 +35,6 @@ public class AutoBlueConditional extends OpMode {
     private boolean goalDetected;
     private boolean audienceTagsVisible;
     private boolean scoringTagsVisible;
-    private boolean scoringTagsVisibleAtShoot2;
-    private boolean scoringTagFrameValidAtShoot2;
     private boolean cameraFrameValid;
     private int goalTagCount;
     private String detectedGoalTagIds = "None";
@@ -330,15 +327,6 @@ public class AutoBlueConditional extends OpMode {
         lastFrameNanos = now;
     }
 
-    private Command captureTagStateAtShoot2() {
-        return Command.build()
-                .setStart(() -> {
-                    scoringTagFrameValidAtShoot2 = cameraFrameValid;
-                    scoringTagsVisibleAtShoot2 = cameraFrameValid && scoringTagsVisible;
-                })
-                .setDone(() -> true);
-    }
-
     private void applyLiveTurretPosition(double targetServoPos) {
         shooter.setTurretPosition(targetServoPos);
         if (aimController != null) {
@@ -454,16 +442,28 @@ public class AutoBlueConditional extends OpMode {
                 .setDone(() -> aligned[0] || (System.nanoTime() - startNanos[0] >= timeoutNanos));
     }
 
-    private Command chooseRoute(BooleanSupplier chooseCurrent, Command currentRoute, Command alternateRoute) {
-        Command[] selected = new Command[1];
+    private Command withTimeout(Command command, double timeoutSeconds) {
+        long timeoutNanos = (long) (timeoutSeconds * 1_000_000_000L);
+        long[] startNanos = new long[1];
+        boolean[] timedOut = new boolean[1];
+
         return Command.build()
                 .setStart(() -> {
-                    selected[0] = chooseCurrent.getAsBoolean() ? currentRoute : alternateRoute;
-                    selected[0].start();
+                    startNanos[0] = System.nanoTime();
+                    timedOut[0] = false;
+                    command.start();
                 })
-                .setExecute(() -> selected[0].execute())
-                .setDone(() -> selected[0].done())
-                .setEnd(endCondition -> selected[0].end(endCondition));
+                .setExecute(() -> {
+                    if (System.nanoTime() - startNanos[0] >= timeoutNanos) {
+                        if (!timedOut[0]) {
+                            timedOut[0] = true;
+                            command.cancel();
+                        }
+                    } else if (!command.done()) {
+                        command.execute();
+                    }
+                })
+                .setDone(() -> timedOut[0] || command.done());
     }
 
     private Command oppositeHiveAfterGp2() {
@@ -474,18 +474,22 @@ public class AutoBlueConditional extends OpMode {
     }
 
     private Command shootAtOppositeHive() {
-        return sequential(
-                aimTurretWithLimelight(1.4),
-                shooterCommands.spinUp(1070, 1300, 0.6),
-                shooterCommands.shoot(),
-                shooterCommands.wait(1.0),
+        Command grabFlowerSequence = sequential(
                 parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), shooterCommands.intakeOn()),
                 shooterCommands.wait(0.8),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
                 shooterCommands.spinUp(1070, 1300, 0.6),
                 shooterCommands.shoot(),
+                shooterCommands.wait(1.0)
+        );
+
+        return sequential(
+                aimTurretWithLimelight(1.4),
+                shooterCommands.spinUp(1070, 1300, 0.6),
+                shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
+                withTimeout(grabFlowerSequence, 2.0),
                 parallel(
                         follow(follower, park()),
                         shooterCommands.setTurretPosition(RobotConstants.SERVO_FORWARD_0_POS)
@@ -493,27 +497,14 @@ public class AutoBlueConditional extends OpMode {
         );
     }
 
-    private Command routeAfterShoot2ByTagVisibility() {
-        Command skipGp2Grab = sequential(
-                shooterCommands.lowerFlower(),
-                trackOppositeHiveDuringDrive(gp2_curve()),
-                trackOppositeHiveDuringDrive(shoot3FromGp2Start()),
-                shootAtOppositeHive()
-        );
-
-        Command collectGp2 = sequential(
+    private Command collectGp2ThenShootOtherSide() {
+        return sequential(
                 shooterCommands.lowerFlower(),
                 parallel(trackOppositeHiveDuringDrive(gp2_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp2()),
                 shooterCommands.wait(0.8),
                 follow(follower, gp2_2()),
                 oppositeHiveAfterGp2()
-        );
-
-        return chooseRoute(
-                () -> scoringTagFrameValidAtShoot2 && scoringTagsVisibleAtShoot2,
-                skipGp2Grab,
-                collectGp2
         );
     }
 
@@ -523,10 +514,9 @@ public class AutoBlueConditional extends OpMode {
                 follow(follower, gp1()),
                 shooterCommands.wait(0.8),
                 follow(follower, shoot2()),
-                captureTagStateAtShoot2(),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
-                routeAfterShoot2ByTagVisibility()
+                collectGp2ThenShootOtherSide()
         );
 
         return sequential(
@@ -547,8 +537,6 @@ public class AutoBlueConditional extends OpMode {
         telemetry.addData("Goal tag IDs", detectedGoalTagIds);
         telemetry.addData("Audience tags visible", audienceTagsVisible);
         telemetry.addData("Scoring tags visible", scoringTagsVisible);
-        telemetry.addData("Blue scoring tags 38-41 visible at shoot2", scoringTagsVisibleAtShoot2);
-        telemetry.addData("Shoot2 tag frame valid", scoringTagFrameValidAtShoot2);
         telemetry.addData("Limelight distance (in)", limelightDistanceIn > 0
                 ? String.format("%.1f", limelightDistanceIn) : "Unavailable");
         telemetry.addData("Limelight floor dist (in)", limelightFloorDistanceIn > 0

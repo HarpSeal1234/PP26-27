@@ -26,6 +26,7 @@ public class UpdatedTeleOp_Cam_Blue extends LinearOpMode {
     public DcMotorEx shooterMain = null;
     public DcMotorEx shooterTop = null;
     public Servo turretS = null;
+    private double intakepower = 0.9;
 
     private VoltageSensor battery;
 
@@ -296,8 +297,9 @@ public class UpdatedTeleOp_Cam_Blue extends LinearOpMode {
             intake1Vel = intake1.getVelocity();
 
             if (gamepad1.right_bumper) {
-                intake1Power = 0.8;
+                intake1Power = intakepower;
                 intakeStatus = INTAKE_STATUS.INTAKE_STARTED;
+                intake2.setPower(-0.15);
                 intakeOn = true;
 
             } else if (gamepad1.left_bumper) {
@@ -306,7 +308,7 @@ public class UpdatedTeleOp_Cam_Blue extends LinearOpMode {
                 intakeOn = false;
 
             } else if (gamepad1.right_trigger > 0.12) {
-                intake1Power = -0.8;
+                intake1Power = -intakepower;
             }
 
             intake1.setPower(intake1Power);
@@ -317,14 +319,14 @@ public class UpdatedTeleOp_Cam_Blue extends LinearOpMode {
 
             if (gamepad2.right_bumper) {
                 intake2.setPower(0.8);
-                intake1.setPower(0.8);
+                intake1.setPower(intakepower);
 
             } else if (gamepad2.left_bumper) {
                 intake2.setPower(0);
                 intakeOn = true;
 
             } else if (gamepad2.right_trigger > 0.12) {
-                intake2.setPower(-0.8);
+                intake2.setPower(-intakepower);
             }
 
             // ==========================================
