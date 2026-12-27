@@ -18,7 +18,6 @@ import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
-import java.util.function.BooleanSupplier;
 
 @Autonomous(name = "Auto Red Conditional Kp", group = "Autonomous")
 public class AutoRedConditionalKp extends OpMode {
@@ -33,15 +32,13 @@ public class AutoRedConditionalKp extends OpMode {
     private static final double SEAM_GUARD_MARGIN = 0.006;
 
     // Matches UpdatedTeleOp_Cam gamepad2.dpad_left preset
-    private static final double SHOOT_MAIN_VELOCITY = KpShooter.DEFAULT_MAIN_VELOCITY + 20.0;
-    private static final double SHOOT_TOP_VELOCITY = KpShooter.DEFAULT_TOP_VELOCITY + 20.0;
+    private static final double SHOOT_MAIN_VELOCITY = KpShooter.DEFAULT_MAIN_VELOCITY + 50;
+    private static final double SHOOT_TOP_VELOCITY = KpShooter.DEFAULT_TOP_VELOCITY + 50;
 
     private boolean limelightConnected;
     private boolean goalDetected;
     private boolean audienceTagsVisible;
     private boolean scoringTagsVisible;
-    private boolean scoringTagsVisibleAtShoot2;
-    private boolean scoringTagFrameValidAtShoot2;
     private boolean cameraFrameValid;
     private int goalTagCount;
     private String detectedGoalTagIds = "None";
@@ -72,7 +69,7 @@ public class AutoRedConditionalKp extends OpMode {
     private final Pose shoot3curveControl1 = p.of(16.774, 83.7766, 0);
     private final Pose shoot3FromGp2StartControl = p.of(25, 83.8, 0);
     private final Pose graboFlower = p.of(47, 130, 90);
-    private final Pose graboFlower2 = p.of(47, 120, 90);
+    private final Pose graboFlower2 = p.of(47, 121, 90);
     private final Pose parkPose = p.of(12.5599, 92.3057, 0);
     private final Pose parkControl1 = p.of(29.6477, 96.3947, 0);
 
@@ -335,15 +332,6 @@ public class AutoRedConditionalKp extends OpMode {
         lastFrameNanos = now;
     }
 
-    private Command captureTagStateAtShoot2() {
-        return Command.build()
-                .setStart(() -> {
-                    scoringTagFrameValidAtShoot2 = cameraFrameValid;
-                    scoringTagsVisibleAtShoot2 = cameraFrameValid && scoringTagsVisible;
-                })
-                .setDone(() -> true);
-    }
-
     private void applyLiveTurretPosition(double targetServoPos) {
         kpShooter.setTurretPosition(targetServoPos);
         if (aimController != null) {
@@ -460,16 +448,28 @@ public class AutoRedConditionalKp extends OpMode {
                 .setDone(() -> aligned[0] || (System.nanoTime() - startNanos[0] >= timeoutNanos));
     }
 
-    private Command chooseRoute(BooleanSupplier chooseCurrent, Command currentRoute, Command alternateRoute) {
-        Command[] selected = new Command[1];
+    private Command withTimeout(Command command, double timeoutSeconds) {
+        long timeoutNanos = (long) (timeoutSeconds * 1_000_000_000L);
+        long[] startNanos = new long[1];
+        boolean[] timedOut = new boolean[1];
+
         return Command.build()
                 .setStart(() -> {
-                    selected[0] = chooseCurrent.getAsBoolean() ? currentRoute : alternateRoute;
-                    selected[0].start();
+                    startNanos[0] = System.nanoTime();
+                    timedOut[0] = false;
+                    command.start();
                 })
-                .setExecute(() -> selected[0].execute())
-                .setDone(() -> selected[0].done())
-                .setEnd(endCondition -> selected[0].end(endCondition));
+                .setExecute(() -> {
+                    if (System.nanoTime() - startNanos[0] >= timeoutNanos) {
+                        if (!timedOut[0]) {
+                            timedOut[0] = true;
+                            command.cancel();
+                        }
+                    } else if (!command.done()) {
+                        command.execute();
+                    }
+                })
+                .setDone(() -> timedOut[0] || command.done());
     }
 
     private Command oppositeHiveAfterGp2() {
@@ -480,18 +480,22 @@ public class AutoRedConditionalKp extends OpMode {
     }
 
     private Command shootAtOppositeHive() {
-        return sequential(
-                aimTurretWithLimelight(1.4),
-                kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY, 0.6),
-                kpShooterCommands.shoot(),
-                kpShooterCommands.wait(1.0),
+        Command grabFlowerSequence = sequential(
                 parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), kpShooterCommands.intakeOn()),
                 kpShooterCommands.wait(1.2),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
                 kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY, 0.6),
                 kpShooterCommands.shoot(),
+                kpShooterCommands.wait(1.0)
+        );
+
+        return sequential(
+                aimTurretWithLimelight(1.4),
+                kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY, 0.6),
+                kpShooterCommands.shoot(),
                 kpShooterCommands.wait(1.0),
+                withTimeout(grabFlowerSequence, 2.0),
                 parallel(
                         follow(follower, park()),
                         kpShooterCommands.setTurretPosition(RobotConstants.SERVO_FORWARD_0_POS)
@@ -499,24 +503,14 @@ public class AutoRedConditionalKp extends OpMode {
         );
     }
 
-    private Command routeViaGp2StartToShoot3() {
+    private Command collectGp2ThenShootOtherSide() {
         return sequential(
                 kpShooterCommands.lowerFlower(),
-                trackOppositeHiveDuringDrive(gp2_curve()),
-                trackOppositeHiveDuringDrive(shoot3FromGp2Start()),
-                shootAtOppositeHive()
-        );
-    }
-
-    private Command shoot2AndChooseRoute() {
-        return chooseRoute(
-                () -> scoringTagFrameValidAtShoot2 && scoringTagsVisibleAtShoot2,
-                sequential(
-                        kpShooterCommands.shoot(),
-                        kpShooterCommands.wait(1.0),
-                        routeViaGp2StartToShoot3()
-                ),
-                routeViaGp2StartToShoot3()
+                parallel(trackOppositeHiveDuringDrive(gp2_curve()), kpShooterCommands.intakeOn()),
+                follow(follower, gp2()),
+                kpShooterCommands.wait(0.8),
+                follow(follower, gp2_2()),
+                oppositeHiveAfterGp2()
         );
     }
 
@@ -526,9 +520,9 @@ public class AutoRedConditionalKp extends OpMode {
                 follow(follower, gp1()),
                 kpShooterCommands.wait(0.8),
                 follow(follower, shoot2()),
+                kpShooterCommands.shoot(),
                 kpShooterCommands.wait(1.0),
-                captureTagStateAtShoot2(),
-                shoot2AndChooseRoute()
+                collectGp2ThenShootOtherSide()
         );
 
         return sequential(
@@ -554,8 +548,6 @@ public class AutoRedConditionalKp extends OpMode {
         telemetry.addData("Goal tag IDs", detectedGoalTagIds);
         telemetry.addData("Audience tags visible", audienceTagsVisible);
         telemetry.addData("Scoring tags visible", scoringTagsVisible);
-        telemetry.addData("Red scoring tags 30-33 visible at shoot2", scoringTagsVisibleAtShoot2);
-        telemetry.addData("Shoot2 tag frame valid", scoringTagFrameValidAtShoot2);
         telemetry.addData("Limelight distance (in)", limelightDistanceIn > 0
                 ? String.format("%.1f", limelightDistanceIn) : "Unavailable");
         telemetry.addData("Limelight floor dist (in)", limelightFloorDistanceIn > 0
