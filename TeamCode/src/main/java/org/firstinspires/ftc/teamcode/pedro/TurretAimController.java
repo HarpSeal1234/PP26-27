@@ -45,7 +45,7 @@ public class TurretAimController {
         }
     }
 
-    private static class ClusterTarget {
+    static class ClusterTarget {
         final String name;
         final int tagCount;
         final double tx;
@@ -110,6 +110,11 @@ public class TurretAimController {
         double targetPos = RobotConstants.SERVO_FORWARD_0_POS + (angleDeg * RobotConstants.POS_PER_DEGREE);
         turretPos = clamp(targetPos, RobotConstants.SERVO_LEFT_180_POS, RobotConstants.SERVO_RIGHT_180_POS);
         turretServo.setPosition(turretPos);
+    }
+
+    // Identifies the camera frame consumed by the most recent update.
+    double getLastCameraTimestamp() {
+        return lastCameraTimestamp;
     }
 
     public AimStatus update() {
@@ -195,7 +200,7 @@ public class TurretAimController {
         return latestStatus;
     }
 
-    private static ClusterTarget findBestCluster(LLResult result, AllianceTarget alliance) {
+    static ClusterTarget findBestCluster(LLResult result, AllianceTarget alliance) {
         int hive1Start = (alliance == AllianceTarget.RED_HIVES) ? 30 : 38;
         int hive2Start = (alliance == AllianceTarget.RED_HIVES) ? 34 : 42;
         String hive1Name = (alliance == AllianceTarget.RED_HIVES) ? "Red Hive 1 (30-33)" : "Blue Hive 1 (38-41)";

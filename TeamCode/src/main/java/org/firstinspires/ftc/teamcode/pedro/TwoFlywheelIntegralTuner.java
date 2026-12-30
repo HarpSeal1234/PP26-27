@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
-@Disabled
 @TeleOp(name = "Dual Flywheel Integral Tuner", group = "Tuning")
 public class TwoFlywheelIntegralTuner extends LinearOpMode {
 

@@ -2,7 +2,6 @@ package org.firstinspires.ftc.teamcode.pedro;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
@@ -27,8 +26,6 @@ public class simple extends LinearOpMode {
     public DcMotorEx shooterMain = null;
     public DcMotorEx shooterTop = null;
     public Servo turretS = null;
-    public CRServo intakeRight = null;
-    public CRServo intakeLeft = null;
 
     // ==========================================
     // TUNED FLYWHEEL PIDF COEFFICIENTS
@@ -52,6 +49,19 @@ public class simple extends LinearOpMode {
 
     public double velocity = 0;
     public double velocity2 = 0;
+
+    // Diagonal camera distance in inches and encoder velocities in ticks per second.
+    private static final double NEAR_IN = 64.0;
+    private static final double FAR_IN = 74.9;
+    private static final double NEAR_TICKS = 910.0;
+    private static final double FAR_TICKS = 980.0;
+    private static final double TOP_RATIO = 1230.0 / NEAR_TICKS;
+    private static final double FLYWHEEL_HOLD_SECONDS = 1.5;
+
+    private static double mainVelocityForDistance(double inches) {
+        double fraction = Range.clip((inches - NEAR_IN) / (FAR_IN - NEAR_IN), 0.0, 1.0);
+        return NEAR_TICKS + fraction * (FAR_TICKS - NEAR_TICKS);
+    }
 
     // ==========================================
     // SERVO POSITIONS
@@ -78,6 +88,9 @@ public class simple extends LinearOpMode {
     }
 
     protected double intake1Vel = 0.0;
+    private static final double POWER_STEP = 0.05;
+    private double intakePower = 0.70;
+    private double shootingPower = 0.70;
     double intake1Power = 0;
 
     protected ElapsedTime intakeTimer = new ElapsedTime();
@@ -149,8 +162,6 @@ public class simple extends LinearOpMode {
         blocker = hardwareMap.get(Servo.class, "blocker");
         blocker.setPosition(blockerBlockPos);
 
-        intakeRight = hardwareMap.get(CRServo.class, "intakeLeft");
-        intakeLeft = hardwareMap.get(CRServo.class, "intakeRight");
 
 
         // ==========================================
@@ -202,37 +213,40 @@ public class simple extends LinearOpMode {
         // MAIN LOOP
         // ==========================================
 
+        boolean autoSpeed = false;
+        double lastAutoVelocity = 0.0;
+        ElapsedTime sinceValidDistance = new ElapsedTime();
+        boolean leftHeld = gamepad2.dpad_left;
+        boolean intakeAdjustHeld = gamepad1.x || gamepad1.b;
+        boolean shootAdjustHeld = gamepad1.y || gamepad1.a;
         while (opModeIsActive()) {
+            boolean left = gamepad2.dpad_left;
+            boolean startAuto = left && !leftHeld;
+            leftHeld = left;
 
-            // ==========================================
-            // FLYWHEEL TARGET CONTROLS (GAMEPAD 2)
-            // ==========================================
-
-            if (gamepad2.dpad_left) {
-                velocity = targetVelocity1; // 910 RPM
-                velocity2 = targetVelocity2; // 1230 RPM
-            } else if (gamepad2.dpad_right) {
+            if (gamepad2.dpad_right) {
+                autoSpeed = false;
                 velocity = 0;
                 velocity2 = 0;
+            } else if (startAuto) {
+                autoSpeed = true;
             } else if (gamepad2.dpad_up) {
+                autoSpeed = false;
                 velocity += 10;
             } else if (gamepad2.dpad_down) {
+                autoSpeed = false;
                 velocity = Math.max(0, velocity - 10);
             } else if (gamepad2.a) {
+                autoSpeed = false;
                 velocity2 += 10;
             } else if (gamepad2.b) {
+                autoSpeed = false;
                 velocity2 = Math.max(0, velocity2 - 10);
             } else if (gamepad2.left_trigger > 0.2) {
+                autoSpeed = false;
                 velocity = 1050;
                 velocity2 = 1280;
             }
-
-            velocity = Math.max(0, velocity);
-            velocity2 = Math.max(0, velocity2);
-
-            // Set motor encoder velocities directly using tuned PIDF
-            shooterMain.setVelocity(velocity);
-            shooterTop.setVelocity(velocity2);
 
             // ==========================================
             // INTAKE 1 & 2 CONTROLS & BLOCKER SERVO
@@ -240,35 +254,45 @@ public class simple extends LinearOpMode {
 
             intake1Vel = intake1.getVelocity();
 
-            // Gamepad 1 Intake 1 controls OR Gamepad 2 Right Bumper (Shooting)
-            if (gamepad1.right_bumper || gamepad2.right_bumper) {
-                intake1Power = 0.95;
-                intakeStatus = INTAKE_STATUS.INTAKE_STARTED;
-                intakeOn = true;
-                intakeRight.setPower(0.7);
-                intakeLeft.setPower(-0.7);
-            } else if (gamepad1.left_bumper) {
+            // Gamepad 1: tune the two motor power settings independently, once per tap.
+            boolean xPressed = gamepad1.x;
+            boolean bPressed = gamepad1.b;
+            boolean yPressed = gamepad1.y;
+            boolean aPressed = gamepad1.a;
+            if (!intakeAdjustHeld && xPressed != bPressed) {
+                intakePower = Range.clip(intakePower + (bPressed ? POWER_STEP : -POWER_STEP), 0, 1);
+            }
+            if (!shootAdjustHeld && yPressed != aPressed) {
+                shootingPower = Range.clip(shootingPower + (yPressed ? POWER_STEP : -POWER_STEP), 0, 1);
+            }
+            intakeAdjustHeld = xPressed || bPressed;
+            shootAdjustHeld = yPressed || aPressed;
+
+            // Remember the collection state separately from the temporary shooting override.
+            boolean shooting = gamepad2.right_bumper;
+            if (gamepad1.left_bumper) {
                 intake1Power = 0;
                 intakeStatus = INTAKE_STATUS.INTAKE_STOPPED;
                 intakeOn = false;
-                intakeRight.setPower(0);
-                intakeLeft.setPower(0);
+            } else if (gamepad1.right_bumper) {
+                if (!intakeOn) intakeStatus = INTAKE_STATUS.INTAKE_STARTED;
+                intakeOn = true;
             } else if (gamepad1.right_trigger > 0.12) {
+                intakeOn = false;
+                intakeStatus = INTAKE_STATUS.INTAKE_STOPPED;
                 intake1Power = -0.8;
             }
-
-            intake1.setPower(intake1Power);
+            if (intakeOn) intake1Power = intakePower;
+            else if (shooting) intake1Power = 0;
+            intake1.setPower(shooting ? shootingPower : intake1Power);
 
             // Gamepad 2 Intake 2 & Blocker Servo controls
-            if (gamepad2.right_bumper) {
-                intake2.setPower(0.9);
-                intakeRight.setPower(0.7);
-                intakeLeft.setPower(-0.7);
+            if (shooting) {
+                intake2.setPower(shootingPower);
                 blocker.setPosition(blockerOpenPos); // UNBLOCK (0.61)
 
             } else if (gamepad2.left_bumper) {
                 intake2.setPower(0);
-                intakeOn = true;
                 blocker.setPosition(blockerBlockPos); // BLOCK (0.23)
 
             } else if (gamepad2.right_trigger > 0.12) {
@@ -298,7 +322,10 @@ public class simple extends LinearOpMode {
             // INTAKE JAM MONITORING
             // ==========================================
 
-            if (intakeStatus == INTAKE_STATUS.INTAKE_STARTED
+            if (shooting) {
+                // Feed load is not a collection jam. Recheck spin-up when collection resumes.
+                intakeStatus = intakeOn ? INTAKE_STATUS.INTAKE_STARTED : INTAKE_STATUS.INTAKE_STOPPED;
+            } else if (intakeStatus == INTAKE_STATUS.INTAKE_STARTED
                     && intake1Vel > 800) {
 
                 intakeStatus = INTAKE_STATUS.INTAKE_NEED_TO_BE_MONITORED;
@@ -379,6 +406,25 @@ public class simple extends LinearOpMode {
 
             turretS.setPosition(turretSPos);
 
+            boolean validDistance = aimStatus.connected && aimStatus.hasTarget
+                    && Double.isFinite(aimStatus.distanceIn) && aimStatus.distanceIn > 0;
+            // Bridge brief vision gaps without reusing a target after a manual stop.
+            if (!autoSpeed) {
+                lastAutoVelocity = 0.0;
+            } else {
+                if (validDistance) {
+                    lastAutoVelocity = mainVelocityForDistance(aimStatus.distanceIn);
+                    sinceValidDistance.reset();
+                } else if (sinceValidDistance.seconds() >= FLYWHEEL_HOLD_SECONDS) {
+                    lastAutoVelocity = 0.0;
+                }
+                // Stay spun up between targets only while distance control is armed.
+                velocity = Math.max(NEAR_TICKS, lastAutoVelocity);
+                velocity2 = velocity * TOP_RATIO;
+            }
+            shooterMain.setVelocity(velocity);
+            shooterTop.setVelocity(velocity2);
+
             // ==========================================
             // DRIVE CONTROLS (GAMEPAD 1)
             // ==========================================
@@ -401,6 +447,21 @@ public class simple extends LinearOpMode {
             // TELEMETRY
             // ==========================================
 
+            String speedMode;
+            if (!autoSpeed) {
+                speedMode = velocity == 0 && velocity2 == 0 ? "OFF" : "MANUAL";
+            } else if (validDistance) {
+                speedMode = "AUTO";
+            } else {
+                speedMode = lastAutoVelocity > 0 ? "AUTO - holding speed" : "AUTO - minimum speed";
+            }
+            telemetry.addData("Flywheels (GP2 D-pad left auto, right stop)", speedMode);
+            if (validDistance) {
+                telemetry.addData("Distance (in)", "%.2f", aimStatus.distanceIn);
+            } else {
+                telemetry.addData("Distance (in)", "N/A");
+            }
+
             telemetry.addLine("========== FLYWHEELS (PIDF) ==========");
 
             telemetry.addData("Flywheel 1 PIDF", "P: %.2f | I: %.2f | D: %.2f | F: %.2f", KP1, KI1, KD1, KF1);
@@ -416,6 +477,9 @@ public class simple extends LinearOpMode {
             telemetry.addData("Flywheel 2 Error", velocity2 - shooterTop.getVelocity());
 
             telemetry.addLine("");
+            telemetry.addData("Intake power (GP1 X-/B+)", "%.2f", intakePower);
+            telemetry.addData("Shoot feed (GP1 A-/Y+)", "%.2f", shootingPower);
+            telemetry.addData("Intake 1 power", "%.2f", intake1.getPower());
             telemetry.addData("Intake 1", intake1.getVelocity());
             telemetry.addData("Intake On?", intakeOn);
             telemetry.addData("Intake Status", intakeStatus);
