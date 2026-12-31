@@ -13,7 +13,6 @@ import com.pedropathing.revhub.localizers.PinpointLocalizer;
 import com.pedropathing.tuning.autotune.Procedure;
 import com.pedropathing.tuning.autotune.Tuner;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
@@ -21,14 +20,14 @@ import org.firstinspires.ftc.teamcode.pedro.procedures.PinpointTuner;
 
 public class Constants {
     public static MecanumConfig drivetrainConfig = new MecanumConfig(c -> {
-        c.frontLeftName.set("lf");
-        c.frontRightName.set("rf");
-        c.backLeftName.set("lb");
-        c.backRightName.set("rb");
-        c.frontLeftDirection.set(DcMotorSimple.Direction.REVERSE);
-        c.frontRightDirection.set(DcMotorSimple.Direction.FORWARD);
-        c.backLeftDirection.set(DcMotorSimple.Direction.REVERSE);
-        c.backRightDirection.set(DcMotorSimple.Direction.FORWARD);
+        c.frontLeftName.set(RobotConstants.FRONT_LEFT_MOTOR_NAME);
+        c.frontRightName.set(RobotConstants.FRONT_RIGHT_MOTOR_NAME);
+        c.backLeftName.set(RobotConstants.BACK_LEFT_MOTOR_NAME);
+        c.backRightName.set(RobotConstants.BACK_RIGHT_MOTOR_NAME);
+        c.frontLeftDirection.set(RobotConstants.LEFT_DRIVE_DIRECTION);
+        c.frontRightDirection.set(RobotConstants.RIGHT_DRIVE_DIRECTION);
+        c.backLeftDirection.set(RobotConstants.LEFT_DRIVE_DIRECTION);
+        c.backRightDirection.set(RobotConstants.RIGHT_DRIVE_DIRECTION);
     });
 
     @Tuner
@@ -37,7 +36,7 @@ public class Constants {
     }
 
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
-        c.name.set("pinpoint");
+        c.name.set(RobotConstants.PINPOINT_NAME);
         c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         c.xPodOffset.set(1.7599895807701773);
         c.yPodOffset.set(-7.482501653235729);

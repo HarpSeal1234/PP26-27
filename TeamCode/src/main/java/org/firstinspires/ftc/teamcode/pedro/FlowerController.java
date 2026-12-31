@@ -1,9 +1,6 @@
 
 package org.firstinspires.ftc.teamcode.pedro;
 
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.FLOWER_DOWN;
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.FLOWER_UP;
-
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
@@ -14,17 +11,17 @@ public class FlowerController {
 
     public FlowerController(HardwareMap hardwareMap) {
 
-        flower = hardwareMap.get(Servo.class, "flower");
+        flower = hardwareMap.get(Servo.class, RobotConstants.FLOWER_SERVO_NAME);
 
-        flower.setPosition(FLOWER_UP);
+        flower.setPosition(RobotConstants.AUTO_FLOWER_UP_POSITION);
     }
 
     public void up() {
-        flower.setPosition(FLOWER_UP);
+        flower.setPosition(RobotConstants.AUTO_FLOWER_UP_POSITION);
     }
 
     public void down() {
-        flower.setPosition(FLOWER_DOWN);
+        flower.setPosition(RobotConstants.AUTO_FLOWER_DOWN_POSITION);
     }
 
     public double getPosition() {
