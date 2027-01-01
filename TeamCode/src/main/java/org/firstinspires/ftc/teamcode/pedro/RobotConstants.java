@@ -9,8 +9,9 @@ public final class RobotConstants {
     // Hardware Map Names (Make sure these match your Driver Station configuration)
     public static final String LIMELIGHT_NAME = "limelight";
     public static final String TURRET_SERVO_NAME = "turretS";
+    public static final String HOOD_SERVO_NAME = "hood";
     public static final String SHOOTER_MAIN_MOTOR_NAME = "shooterMain"; // 72mm flywheel (6000 RPM)
-    public static final String SHOOTER_TOP_MOTOR_NAME = "shooterTop";   // 17mm roller, 3:1 gear ratio (6000 RPM)
+    public static final String SHOOTER_TOP_MOTOR_NAME = "shooterTop";   // Second motor on the shared 72 mm flywheel shaft
     public static final String INTAKE1_MOTOR_NAME = "intake1";
     public static final String INTAKE2_MOTOR_NAME = "intake2";
 
@@ -37,10 +38,10 @@ public final class RobotConstants {
     public static final long MAX_FRAME_AGE_MS = 250;
 
     // Physical Camera & Hive Geometry
-    public static final double CAMERA_HEIGHT_IN = 15.0;
-    public static final double MOUNT_ANGLE_DEG = 29.5;
+    public static final double CAMERA_HEIGHT_IN = 42.0 / 2.54; // Limelight 3A lens center, 42 cm above floor
+    public static final double MOUNT_ANGLE_DEG = 24.5;
     public static final double AIM_KP = 0.16;
-    public static final double TARGET_HEIGHT_IN = 50.0;    // Height of the 4-tag row center
+    public static final double TARGET_HEIGHT_IN = 49.5;    // Height of the 4-tag row center
     public static final double TAG_SPACING_IN = 6.0;       // Center-to-center spacing between adjacent tags
 
     public static final double RED_HIVE_X = 46.5;
@@ -72,22 +73,15 @@ public final class RobotConstants {
     public static final double DEADBAND_DEG = 1.2;
     public static final double AIM_TOLERANCE_DEG = 1.5;
 
-    // Dual 6000 RPM Shooter Motor Specs (28.0 ticks/rev)
+    // Two 6000 RPM motors, both belted 1:1 to the same flywheel (28.0 ticks/rev)
     public static final DcMotor.Direction SHOOTER_MAIN_DIRECTION = DcMotor.Direction.REVERSE;
     public static final DcMotor.Direction SHOOTER_TOP_DIRECTION = DcMotor.Direction.FORWARD;
     public static final double SHOOTER_TICKS_PER_REV = 28.0;
 
-    // Main Flywheel PIDF Gains
-    public static final double MAIN_SHOOTER_P = 8.0;
-    public static final double MAIN_SHOOTER_I = 0.0;
-    public static final double MAIN_SHOOTER_D = 0.0;
-    public static final double MAIN_SHOOTER_F = 14.37;
+    // ShooterController uses the REV velocity PIDF configured for each motor port.
+    public static final double AUTO_FLOWER_UP_POSITION = 0.88;
+    public static final double AUTO_FLOWER_DOWN_POSITION = 0.335;
 
-    // Top / Anti-Backspin Roller PIDF Gains
-    public static final double TOP_SHOOTER_P = 8.0;
-    public static final double TOP_SHOOTER_I = 0.0;
-    public static final double TOP_SHOOTER_D = 0.0;
-    public static final double TOP_SHOOTER_F = 15.81;
 
     public static final PIDFCoefficients AUTO_MAIN_FLYWHEEL_PIDF =
             new PIDFCoefficients(MAIN_SHOOTER_P, MAIN_SHOOTER_I, MAIN_SHOOTER_D, MAIN_SHOOTER_F);
@@ -128,7 +122,7 @@ public final class RobotConstants {
     public static final double TOP_ROLLER_RPM_OFFSET = 0.0;
     public static final double TOP_ROLLER_RPM_RATIO = 1.412;
 
-    // Distance-to-RPM Curve (Main flywheel capped at 3800 RPM so top motor stays <= 5365 RPM)
+    // Shared 1:1 flywheel distance-to-RPM curve.
     public static final double BASE_SHOOTER_RPM = 2200.0;
     public static final double SHOOTER_RPM_PER_INCH = 18.0;
     public static final double MIN_SHOOTER_RPM = 1800.0;

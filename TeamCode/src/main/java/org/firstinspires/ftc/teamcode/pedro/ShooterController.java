@@ -3,37 +3,65 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
+
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
 public class ShooterController {
-    private final DcMotorEx mainRoller;
-    private final DcMotorEx topRoller;
+    private final DcMotorEx mainMotor;
+    private final DcMotorEx secondMotor;
+    private final HardwareMap hardwareMap;
+    private Servo hood;
 
-    private double targetMainRpm = 0.0;
-    private double targetTopRpm = 0.0;
+    private final VoltageSensor battery;
+    private double targetTicks;
+    private double mainTicks;
+    private double secondTicks;
+    private double volts;
 
     public ShooterController(HardwareMap hardwareMap) {
-        this.mainRoller = hardwareMap.get(DcMotorEx.class, RobotConstants.SHOOTER_MAIN_MOTOR_NAME);
-        this.topRoller = hardwareMap.get(DcMotorEx.class, RobotConstants.SHOOTER_TOP_MOTOR_NAME);
-
-        configureMotor(mainRoller, RobotConstants.SHOOTER_MAIN_DIRECTION,
-                RobotConstants.MAIN_SHOOTER_P, RobotConstants.MAIN_SHOOTER_I,
-                RobotConstants.MAIN_SHOOTER_D, RobotConstants.MAIN_SHOOTER_F);
-
-        configureMotor(topRoller, RobotConstants.SHOOTER_TOP_DIRECTION,
-                RobotConstants.TOP_SHOOTER_P, RobotConstants.TOP_SHOOTER_I,
-                RobotConstants.TOP_SHOOTER_D, RobotConstants.TOP_SHOOTER_F);
+        mainMotor = hardwareMap.get(DcMotorEx.class, RobotConstants.SHOOTER_MAIN_MOTOR_NAME);
+        secondMotor = hardwareMap.get(DcMotorEx.class, RobotConstants.SHOOTER_TOP_MOTOR_NAME);
+        this.hardwareMap = hardwareMap;
+        battery = hardwareMap.voltageSensor.iterator().next();
+        configureMotor(mainMotor, RobotConstants.SHOOTER_MAIN_DIRECTION);
+        configureMotor(secondMotor, RobotConstants.SHOOTER_TOP_DIRECTION);
     }
 
-    private static void configureMotor(DcMotorEx motor, DcMotor.Direction direction,
-                                       double kP, double kI, double kD, double kF) {
+    /** The hood stays uncommanded until the OpMode supplies a position. */
+    public void setHoodPosition(double position) {
+        if (Double.isFinite(position)) {
+            if (hood == null) hood = hardwareMap.get(Servo.class, RobotConstants.HOOD_SERVO_NAME);
+            hood.setPosition(clamp(position, 0.0, 1.0));
+        }
+    }
+
+    private static void configureMotor(DcMotorEx motor, DcMotor.Direction direction) {
+        motor.setPower(0);
         motor.setDirection(direction);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        // Keep each port's configured REV velocity coefficients unless explicitly tuning.
         motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        motor.setVelocityPIDFCoefficients(kP, kI, kD, kF);
+        motor.setVelocity(0);
     }
 
-    /** Computes main flywheel target RPM from diagonal distance (inches). */
-    public double calculateMainTargetRpm(double diagonalDistanceIn) {
+    PIDFCoefficients getMainPidf() {
+        return mainMotor.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
+    }
+
+    PIDFCoefficients getTopPidf() {
+        return secondMotor.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
+    }
+
+    void setVelocityPidf(PIDFCoefficients main, PIDFCoefficients top) {
+        mainMotor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, main);
+        secondMotor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, top);
+    }
+
+    /** Computes flywheel target RPM from diagonal distance (inches). */
+    public double calculateTargetRpm(double diagonalDistanceIn) {
         if (diagonalDistanceIn <= 0.0) {
             return RobotConstants.BASE_SHOOTER_RPM;
         }
@@ -42,70 +70,70 @@ public class ShooterController {
         return clamp(rawRpm, RobotConstants.MIN_SHOOTER_RPM, RobotConstants.MAX_SHOOTER_RPM);
     }
 
-    /** Computes top anti-backspin roller RPM from the main flywheel RPM. */
-    public double calculateTopTargetRpm(double mainRpm) {
-        if (mainRpm <= 0.0) {
-            return 0.0;
-        }
-        double rawTopRpm = (mainRpm * RobotConstants.TOP_ROLLER_RPM_RATIO)
-                + RobotConstants.TOP_ROLLER_RPM_OFFSET;
-        return clamp(rawTopRpm, RobotConstants.MIN_SHOOTER_RPM, RobotConstants.MAX_SHOOTER_RPM);
+    /** Set a shared shaft target. Each REV motor port regulates its own velocity. */
+    public void setTargetRpm(double rpm) {
+        updateTicksPerSecond(rpmToTicksPerSec(rpm));
     }
 
-    /** Commands both rollers using the configured spin ratio/offset. */
-    public void setTargetMainRpm(double mainRpm) {
-        double clampedMain = clamp(mainRpm, 0.0, RobotConstants.MAX_SHOOTER_RPM);
-        double clampedTop = (clampedMain > 0.0) ? calculateTopTargetRpm(clampedMain) : 0.0;
-        setIndependentTargetRpms(clampedMain, clampedTop);
+    void updateTicksPerSecond(double ticks) {
+        targetTicks = Double.isFinite(ticks)
+                ? clamp(ticks, 0, rpmToTicksPerSec(RobotConstants.MAX_SHOOTER_RPM)) : 0;
+        volts = battery.getVoltage();
+        if (!validVoltage()) targetTicks = 0;
+        setVelocity(targetTicks);
+        refreshFeedback();
     }
 
-    /** Commands each roller to an explicit target RPM. */
-    public void setIndependentTargetRpms(double mainRpm, double topRpm) {
-        this.targetMainRpm = clamp(mainRpm, 0.0, RobotConstants.MAX_SHOOTER_RPM);
-        this.targetTopRpm = clamp(topRpm, 0.0, RobotConstants.MAX_SHOOTER_RPM);
-
-        mainRoller.setVelocity(rpmToTicksPerSec(this.targetMainRpm));
-        topRoller.setVelocity(rpmToTicksPerSec(this.targetTopRpm));
+    /** Autonomous commands set the target once and poll both encoders until ready. */
+    void refreshFeedback() {
+        mainTicks = mainMotor.getVelocity();
+        secondTicks = secondMotor.getVelocity();
     }
 
-    /** Convenience method for Autonomous/TeleOp: sets both rollers directly from diagonal distance. */
+    private void setVelocity(double ticksPerSecond) {
+        mainMotor.setVelocity(ticksPerSecond);
+        secondMotor.setVelocity(ticksPerSecond);
+    }
+
+    boolean validVoltage() {
+        return Double.isFinite(volts) && volts >= 7 && volts <= 16;
+    }
+
     public double setVelocityForDistance(double diagonalDistanceIn) {
-        double mainRpm = calculateMainTargetRpm(diagonalDistanceIn);
-        setTargetMainRpm(mainRpm);
-        return mainRpm;
+        setTargetRpm(calculateTargetRpm(diagonalDistanceIn));
+        return getTargetRpm();
     }
 
     public void stop() {
-        this.targetMainRpm = 0.0;
-        this.targetTopRpm = 0.0;
-        mainRoller.setVelocity(0.0);
-        topRoller.setVelocity(0.0);
+        targetTicks = 0;
+        setVelocity(0);
     }
 
-    public double getTargetMainRpm() {
-        return targetMainRpm;
-    }
-
-    public double getTargetTopRpm() {
-        return targetTopRpm;
+    public double getTargetRpm() {
+        return ticksPerSecToRpm(targetTicks);
     }
 
     public double getCurrentMainRpm() {
-        return ticksPerSecToRpm(mainRoller.getVelocity());
+        return ticksPerSecToRpm(mainMotor.getVelocity());
     }
 
-    public double getCurrentTopRpm() {
-        return ticksPerSecToRpm(topRoller.getVelocity());
+    public double getCurrentSecondRpm() {
+        return ticksPerSecToRpm(secondMotor.getVelocity());
     }
 
-    /** True only when BOTH rollers are within tolerance of their target RPMs. */
     public boolean isAtSpeed() {
-        boolean mainReady = targetMainRpm > 0.0
-                && Math.abs(getCurrentMainRpm() - targetMainRpm) <= RobotConstants.SHOOTER_RPM_TOLERANCE;
-        boolean topReady = targetTopRpm > 0.0
-                && Math.abs(getCurrentTopRpm() - targetTopRpm) <= RobotConstants.SHOOTER_RPM_TOLERANCE;
-        return mainReady && topReady;
+        double tolerance = rpmToTicksPerSec(RobotConstants.SHOOTER_RPM_TOLERANCE);
+        return targetTicks > 0 && validVoltage()
+                && Math.abs(mainTicks - targetTicks) <= tolerance
+                && Math.abs(secondTicks - targetTicks) <= tolerance;
     }
+
+    double getVoltage() { return volts; }
+    double getTargetTicks() { return targetTicks; }
+    double getMainTicks() { return mainTicks; }
+    double getSecondTicks() { return secondTicks; }
+    double getMainAmps() { return mainMotor.getCurrent(CurrentUnit.AMPS); }
+    double getSecondAmps() { return secondMotor.getCurrent(CurrentUnit.AMPS); }
 
     private static double rpmToTicksPerSec(double rpm) {
         return (rpm * RobotConstants.SHOOTER_TICKS_PER_REV) / 60.0;

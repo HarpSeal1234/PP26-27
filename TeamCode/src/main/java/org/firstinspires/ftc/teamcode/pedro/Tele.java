@@ -1,14 +1,10 @@
 package org.firstinspires.ftc.teamcode.pedro;
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheel2PIDF;
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheelPIDF;
 
 import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
@@ -16,8 +12,6 @@ import com.qualcomm.robotcore.util.Range;
 // small * 1.6 = big
 @TeleOp(name = "Tele",group = "Linear OpMode")
 public class Tele extends LinearOpMode {
-//    public PIDFCoefficients flywheelPIDF = new PIDFCoefficients(1.8, 0.1,0.5,13.65);
-//    public PIDFCoefficients flywheel2PIDF = new PIDFCoefficients(7.25, 0.05,0,16.3);
     public DcMotor rf = null;
     public DcMotor rb = null;
     public DcMotor lf = null;
@@ -25,13 +19,9 @@ public class Tele extends LinearOpMode {
     public DcMotorEx intake1 = null;
     public DcMotor intake2 = null;
     public Servo flower = null;
-    public DcMotorEx shooterMain = null;
-    public DcMotorEx shooterTop = null;
     public Servo turretS = null;
 //    public Servo linear = null;
     double turretSPos = 0.5;
-    public double velocity = 0;
-    public double velocity2 = 0;
     double flowerDownPos = 0.31;
     double flowerUpPos = 0.9;
     protected enum INTAKE_STATUS {
@@ -71,41 +61,27 @@ public class Tele extends LinearOpMode {
         flower = hardwareMap.get(Servo.class,"flower");
         flower.setPosition(flowerUpPos);
 
-        shooterMain = hardwareMap.get(DcMotorEx.class, "shooterMain");
-        shooterMain.setDirection(DcMotorEx.Direction.REVERSE);
-        shooterMain.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,flywheelPIDF);
-        shooterMain.setVelocity(0);
-
-        shooterTop = hardwareMap.get(DcMotorEx.class, "shooterTop");
-        shooterTop.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterMain.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,flywheel2PIDF);
-        shooterTop.setVelocity(0);
+        ShooterController shooter = new ShooterController(hardwareMap);
 
         turretS = hardwareMap.get(Servo.class,"turretS");
         turretS.setPosition(turretSPos);
 
         waitForStart();
 
+        double targetTicks = 0;
         while (opModeIsActive()) {
             intake1Vel = intake1.getVelocity();
             if (gamepad2.dpad_left) {
-                velocity = 1000;
-                velocity2 = 1250;
+                targetTicks = 1000;
             } else if (gamepad2.dpad_right) {
-                velocity = 0;
-                velocity2 = 0;
-            } else if (gamepad2.dpad_up) {
-                velocity = velocity + 1;
-            } else if (gamepad2.dpad_down) {
-                velocity = velocity - 1;
-            } else if (gamepad2.x) {
-                velocity2 = velocity2 + 1;
-            }else if (gamepad2.y) {
-                velocity2 = velocity2 - 1;
+                targetTicks = 0;
+            } else if (gamepad2.dpad_up || gamepad2.x) {
+                targetTicks += 1;
+            } else if (gamepad2.dpad_down || gamepad2.y) {
+                targetTicks -= 1;
             }
-            shooterMain.setVelocity(velocity);
-            shooterTop.setVelocity(velocity2);
-
+            shooter.updateTicksPerSecond(targetTicks);
+            targetTicks = shooter.getTargetTicks();
 
 /*
             if (gamepad2.right_bumper){
@@ -139,7 +115,6 @@ intake1.setPower(intake1Power);
             } else if (gamepad2.right_trigger>0.12) {
                 intake2.setPower(-0.8);
             }
-
 
             if (gamepad2.a){
                 flower.setPosition(flowerUpPos);
@@ -183,13 +158,14 @@ intake1.setPower(intake1Power);
             lb.setPower(Range.clip(lbP,-1,1));
 //
 
-            telemetry.addData("velocity",velocity);
-            telemetry.addData("velocity2",velocity2);
+            telemetry.addData("Flywheel target/main/top (ticks/s)", "%.0f / %.0f / %.0f",
+                    targetTicks, shooter.getMainTicks(), shooter.getSecondTicks());
             telemetry.addData("intake1",intake1.getVelocity());
             telemetry.addData("intake on? :",intakeOn);
             telemetry.addData("status: ",intakeStatus);
             telemetry.addData("turretPos",turretSPos);
             telemetry.update();
         }
+        shooter.stop();
     }
 }

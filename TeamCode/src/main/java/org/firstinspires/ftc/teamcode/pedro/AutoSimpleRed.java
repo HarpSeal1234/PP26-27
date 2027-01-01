@@ -80,7 +80,7 @@ public class AutoSimpleRed extends OpMode {
 
     private Command autoRoutine() {
         return sequential(
-                parallel(shooterCommands.spinUp(1050,1280)),
+                parallel(shooterCommands.spinUp(1050)),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
@@ -117,5 +117,10 @@ public class AutoSimpleRed extends OpMode {
     public void loop() {
         follower.update();
         Scheduler.execute();
+    }
+
+    @Override
+    public void stop() {
+        if (shooter != null) shooter.stopAll();
     }
 }

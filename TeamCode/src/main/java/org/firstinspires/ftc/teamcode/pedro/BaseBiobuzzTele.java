@@ -30,8 +30,7 @@ public abstract class BaseBiobuzzTele extends LinearOpMode {
             while (opModeIsActive()) {
                 TurretAimController.AimStatus aim = turret.update();
 
-                double targetMainRpm = shooter.calculateMainTargetRpm(aim.distanceIn);
-                double targetTopRpm = shooter.calculateTopTargetRpm(targetMainRpm);
+                double targetRpm = shooter.calculateTargetRpm(aim.distanceIn);
 
                 boolean shootCmd = gamepad1.right_trigger > 0.2 || gamepad2.right_trigger > 0.2;
                 boolean intakeCmd = gamepad1.left_trigger > 0.2 || gamepad2.left_trigger > 0.2;
@@ -39,7 +38,7 @@ public abstract class BaseBiobuzzTele extends LinearOpMode {
                 boolean forceFeedCmd = gamepad1.right_bumper || gamepad2.right_bumper;
 
                 if (shootCmd) {
-                    shooter.setTargetMainRpm(targetMainRpm);
+                    shooter.setTargetRpm(targetRpm);
                 } else {
                     shooter.stop();
                 }
@@ -67,10 +66,9 @@ public abstract class BaseBiobuzzTele extends LinearOpMode {
                 }
                 telemetry.addData("Turret Angle (deg)", "%.1f", aim.turretAngleDeg);
                 telemetry.addLine("----------------------------------------");
-                telemetry.addData("Main Flywheel RPM", "%.0f / %.0f",
-                        shooter.getCurrentMainRpm(), shootCmd ? targetMainRpm : 0.0);
-                telemetry.addData("Top Roller RPM", "%.0f / %.0f",
-                        shooter.getCurrentTopRpm(), shootCmd ? targetTopRpm : 0.0);
+                telemetry.addData("Flywheel target (RPM)", "%.0f", shooter.getTargetRpm());
+                telemetry.addData("Motor RPM (shooterMain / shooterTop)", "%.0f / %.0f",
+                        shooter.getCurrentMainRpm(), shooter.getCurrentSecondRpm());
                 telemetry.update();
                 idle();
             }

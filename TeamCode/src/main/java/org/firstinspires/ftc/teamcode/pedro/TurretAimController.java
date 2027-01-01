@@ -53,7 +53,7 @@ public class TurretAimController {
         }
     }
 
-    private static class ClusterTarget {
+    static class ClusterTarget {
         final String name;
         final int tagCount;
         final String tagIds;
@@ -145,64 +145,19 @@ public class TurretAimController {
         turretServo.setPosition(turretPos);
     }
 
-    /**
-     * Presets the turret once before vision tracking. Coordinates must share the same
-     * Pedro field frame, and heading is counterclockwise from +X in degrees.
-     * Use the turret pivot's field coordinates if it is offset from the robot center.
-     */
-    public void pointTowardFieldTarget(double pivotX, double pivotY, double headingDeg,
-                                       double targetX, double targetY) {
-        double dx = targetX - pivotX;
-        double dy = targetY - pivotY;
-        if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(headingDeg)
-                || (dx == 0.0 && dy == 0.0)) {
-            return;
-        }
-
-        double bearingDeg = Math.toDegrees(Math.atan2(dy, dx));
-        double clockwiseTurnDeg = Math.IEEEremainder(headingDeg - bearingDeg, 360.0);
-        setTurretAngleDeg(RobotConstants.TURN_SIGN * clockwiseTurnDeg);
-        prevTx = Double.NaN;
-        prevClusterName = "";
-    }
-
-    /** Seeds pose tracking from a mapped HIVE when entering a shooting zone. */
-    public void acquireMappedHive(double pivotX, double pivotY, double headingDeg,
-                                  double targetX, double targetY) {
-        if (!Double.isFinite(pivotX) || !Double.isFinite(pivotY) || !Double.isFinite(headingDeg)
-                || !Double.isFinite(targetX) || !Double.isFinite(targetY)) {
-            return;
-        }
-        boolean hasVisionLock = headingLockAcquired && latestStatus.connected && latestStatus.hasTarget;
-        if (hasVisionLock && !hivePositionFromMap && Double.isFinite(hiveX)) {
-            return;
-        }
-        if (!hasVisionLock) {
-            pointTowardFieldTarget(pivotX, pivotY, headingDeg, targetX, targetY);
-        }
-        hiveX = targetX;
-        hiveY = targetY;
-        hivePositionFromMap = true;
-        headingLockAcquired = true;
-        lastPivotX = pivotX;
-        lastPivotY = pivotY;
-        lastChassisHeadingDeg = headingDeg;
+    // Identifies the camera frame consumed by the most recent update.
+    double getLastCameraTimestamp() {
+        return lastCameraTimestamp;
     }
 
     public AimStatus update() {
-        return update(Double.NaN);
+        return update(true);
     }
 
-    /**
-     * Tracks with an optional chassis heading in degrees, positive counterclockwise.
-     * After observing a target, turret rotation offsets chassis rotation even between tag frames.
-     */
-    public AimStatus update(double chassisHeadingDeg) {
-        return update(Double.NaN, Double.NaN, chassisHeadingDeg);
-    }
+    /** Read vision even when the driver has manual control of the turret. */
+    AimStatus update(boolean autoAim) {
+        if (!autoAim) prevTx = Double.NaN;
 
-    /** Uses a consistent odometry frame with pivot coordinates in inches and heading in degrees. */
-    public AimStatus update(double pivotX, double pivotY, double chassisHeadingDeg) {
         LLResult result = limelight.getLatestResult();
         boolean connected = limelight.isConnected();
 
@@ -262,15 +217,7 @@ public class TurretAimController {
             return latestStatus;
         }
 
-        if (connected && newFrame && Double.isFinite(chassisHeadingDeg)) {
-            headingLockAcquired = true;
-            if (!waitingForTurnFrame && Math.abs(target.tx) <= RobotConstants.AIM_TOLERANCE_DEG) {
-                rememberHivePosition(pivotX, pivotY, chassisHeadingDeg, currentAngleDeg, target);
-            }
-        }
-
-        boolean readyToUpdateServo = newFrame && !waitingForTurnFrame
-                && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
+        boolean readyToUpdateServo = autoAim && newFrame && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
 
         if (readyToUpdateServo) {
             if (Math.abs(target.tx) > RobotConstants.DEADBAND_DEG) {
@@ -302,55 +249,7 @@ public class TurretAimController {
         return latestStatus;
     }
 
-    private void rememberHivePosition(double pivotX, double pivotY, double headingDeg,
-                                      double servoAngleDeg, ClusterTarget target) {
-        double heightIn = RobotConstants.TARGET_HEIGHT_IN - RobotConstants.CAMERA_HEIGHT_IN;
-        if (!Double.isFinite(pivotX) || !Double.isFinite(pivotY)
-                || !Double.isFinite(target.diagonalDistanceIn) || target.diagonalDistanceIn <= heightIn) {
-            return;
-        }
-        double horizontalRangeIn = Math.sqrt(target.diagonalDistanceIn * target.diagonalDistanceIn
-                - heightIn * heightIn);
-        double bearingRad = Math.toRadians(headingDeg - RobotConstants.TURN_SIGN * servoAngleDeg - target.tx);
-        hiveX = pivotX + horizontalRangeIn * Math.cos(bearingRad);
-        hiveY = pivotY + horizontalRangeIn * Math.sin(bearingRad);
-        hivePositionFromMap = false;
-    }
-
-    private boolean compensateChassisMotion(double pivotX, double pivotY, double headingDeg, long nowNanos) {
-        double previousHeadingDeg = lastChassisHeadingDeg;
-        double previousX = lastPivotX;
-        double previousY = lastPivotY;
-        lastChassisHeadingDeg = headingDeg;
-        lastPivotX = pivotX;
-        lastPivotY = pivotY;
-        if (!Double.isFinite(headingDeg) || !Double.isFinite(previousHeadingDeg) || !headingLockAcquired) {
-            return false;
-        }
-
-        double turnDeg = Math.IEEEremainder(headingDeg - previousHeadingDeg, 360.0);
-        double bearingChangeDeg = 0.0;
-        if (Double.isFinite(hiveX) && Double.isFinite(previousX) && Double.isFinite(previousY)
-                && Double.isFinite(pivotX) && Double.isFinite(pivotY)) {
-            double previousBearing = Math.atan2(hiveY - previousY, hiveX - previousX);
-            double currentBearing = Math.atan2(hiveY - pivotY, hiveX - pivotX);
-            bearingChangeDeg = Math.IEEEremainder(Math.toDegrees(currentBearing - previousBearing), 360.0);
-        }
-
-        double correctionDeg = turnDeg - bearingChangeDeg;
-        if (Math.abs(correctionDeg) >= 0.02) {
-            double servoAngleDeg = (turretPos - RobotConstants.SERVO_FORWARD_0_POS)
-                    / RobotConstants.POS_PER_DEGREE;
-            applyTurretAngleDeg(servoAngleDeg + RobotConstants.TURN_SIGN * correctionDeg);
-        }
-        if (Math.abs(turnDeg) >= 0.25 || Math.abs(bearingChangeDeg) >= 0.25) {
-            lastChassisTurnNanos = nowNanos;
-            prevTx = Double.NaN;
-        }
-        return lastChassisTurnNanos != 0 && nowNanos - lastChassisTurnNanos < TURN_VISION_SETTLE_NANOS;
-    }
-
-    private ClusterTarget findBestCluster(LLResult result, AllianceTarget alliance) {
+    static ClusterTarget findBestCluster(LLResult result, AllianceTarget alliance) {
         int hive1Start = (alliance == AllianceTarget.RED_HIVES) ? 30 : 38;
         int hive2Start = (alliance == AllianceTarget.RED_HIVES) ? 34 : 42;
         String hive1Name = (alliance == AllianceTarget.RED_HIVES) ? "Red Hive 1 (30-33)" : "Blue Hive 1 (38-41)";

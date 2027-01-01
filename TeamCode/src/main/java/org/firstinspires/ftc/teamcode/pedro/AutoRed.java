@@ -166,7 +166,7 @@ public class AutoRed extends OpMode {
 
     private Command autoRoutine() {
         return sequential(
-                parallel(shooterCommands.spinUp(1050,1280)),
+                parallel(shooterCommands.spinUp(1050)),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 parallel(follow(follower, gp1_curve()),shooterCommands.intakeOn()),
@@ -216,6 +216,7 @@ public class AutoRed extends OpMode {
 
     @Override
     public void stop() {
+        if (shooter != null) shooter.stopAll();
         if (limelight != null) {
             limelight.stop();
         }

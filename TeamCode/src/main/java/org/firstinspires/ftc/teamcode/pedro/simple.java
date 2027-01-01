@@ -2,11 +2,8 @@ package org.firstinspires.ftc.teamcode.pedro;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
@@ -24,40 +21,22 @@ public class simple extends LinearOpMode {
 
     public Servo flower = null;
     public Servo blocker = null;
-    public DcMotorEx shooterMain = null;
-    public DcMotorEx shooterTop = null;
-    public Servo turretS = null;
-    public CRServo intakeRight = null;
-    public CRServo intakeLeft = null;
 
-    // ==========================================
-    // TUNED FLYWHEEL PIDF COEFFICIENTS
-    // ==========================================
+    // Diagonal camera distance in inches and encoder velocities in ticks per second.
+    private static final double NEAR_IN = 64.0;
+    private static final double FAR_IN = 74.9;
+    private static final double NEAR_TICKS = 910.0;
+    private static final double FAR_TICKS = 980.0;
+    private static final double FLYWHEEL_HOLD_SECONDS = 1.5;
 
-    private static final double KP1 = 4.0;
-    private static final double KI1 = 0.05;
-    private static final double KD1 = 0.00;
-    private static final double KF1 = 14.0;
-    public double targetVelocity1 = 910;
-
-    private static final double KP2 = 1.7;
-    private static final double KI2 = 0.10;
-    private static final double KD2 = 0.00;
-    private static final double KF2 = 13.65;
-    public double targetVelocity2 = 1230;
-
-    // ==========================================
-    // FLYWHEEL TARGET VELOCITIES
-    // ==========================================
-
-    public double velocity = 0;
-    public double velocity2 = 0;
+    private static double mainVelocityForDistance(double inches) {
+        double fraction = Range.clip((inches - NEAR_IN) / (FAR_IN - NEAR_IN), 0.0, 1.0);
+        return NEAR_TICKS + fraction * (FAR_TICKS - NEAR_TICKS);
+    }
 
     // ==========================================
     // SERVO POSITIONS
     // ==========================================
-
-    double turretSPos = 0.5;
 
     double flowerDownPos = 0.335;
     double flowerUpPos = 0.88;
@@ -78,6 +57,9 @@ public class simple extends LinearOpMode {
     }
 
     protected double intake1Vel = 0.0;
+    private static final double POWER_STEP = 0.05;
+    private double intakePower = 0.70;
+    private double shootingPower = 0.70;
     double intake1Power = 0;
 
     protected ElapsedTime intakeTimer = new ElapsedTime();
@@ -91,7 +73,6 @@ public class simple extends LinearOpMode {
 
     private static final double NO_TARGET_CENTER_TIMEOUT_SECONDS = 3.5;
 
-    private TurretAimController aimController;
     private final ElapsedTime noTargetTimer = new ElapsedTime();
 
     private final TurretAimController.AllianceTarget allianceTarget =
@@ -149,90 +130,52 @@ public class simple extends LinearOpMode {
         blocker = hardwareMap.get(Servo.class, "blocker");
         blocker.setPosition(blockerBlockPos);
 
-        intakeRight = hardwareMap.get(CRServo.class, "intakeLeft");
-        intakeLeft = hardwareMap.get(CRServo.class, "intakeRight");
-
-
-        // ==========================================
-        // MAIN FLYWHEEL (ENCODER PIDF)
-        // ==========================================
-
-        shooterMain = hardwareMap.get(DcMotorEx.class, "shooterMain");
-        shooterMain.setDirection(DcMotorEx.Direction.REVERSE);
-        shooterMain.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        shooterMain.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(KP1, KI1, KD1, KF1));
-        shooterMain.setVelocity(0);
-
-        // ==========================================
-        // BACK FLYWHEEL (ENCODER PIDF)
-        // ==========================================
-
-        shooterTop = hardwareMap.get(DcMotorEx.class, "shooterTop");
-        shooterTop.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterTop.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        shooterTop.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(KP2, KI2, KD2, KF2));
-        shooterTop.setVelocity(0);
-
-        // ==========================================
-        // TURRET
-        // ==========================================
-
-        turretS = hardwareMap.get(Servo.class, "turretS");
-        turretS.setPosition(turretSPos);
-
-        aimController = new TurretAimController(
-                hardwareMap,
-                allianceTarget
-        );
-
+        ShooterController shooter = new ShooterController(hardwareMap);
+        TurretAimController aimController = new TurretAimController(hardwareMap, allianceTarget);
         waitForStart();
+        if (isStopRequested()) return;
 
-        if (isStopRequested()) {
-            return;
+        try {
+            aimController.start();
+            runControls(shooter, aimController);
+        } finally {
+            shooter.stop();
+            intake1.setPower(0);
+            intake2.setPower(0);
+            aimController.stop();
         }
+    }
 
-        // ==========================================
-        // START LIMELIGHT
-        // ==========================================
-
-        aimController.start();
+    private void runControls(ShooterController shooter, TurretAimController aimController) {
         noTargetTimer.reset();
-
-        // ==========================================
-        // MAIN LOOP
-        // ==========================================
-
+        double targetTicks = 0;
+        double turretPosition = RobotConstants.SERVO_FORWARD_0_POS;
+        boolean autoSpeed = false;
+        double lastAutoVelocity = 0.0;
+        ElapsedTime sinceValidDistance = new ElapsedTime();
+        boolean leftHeld = gamepad2.dpad_left;
+        boolean intakeAdjustHeld = gamepad1.x || gamepad1.b;
+        boolean shootAdjustHeld = gamepad1.y || gamepad1.a;
         while (opModeIsActive()) {
+            boolean left = gamepad2.dpad_left;
+            boolean startAuto = left && !leftHeld;
+            leftHeld = left;
 
-            // ==========================================
-            // FLYWHEEL TARGET CONTROLS (GAMEPAD 2)
-            // ==========================================
-
-            if (gamepad2.dpad_left) {
-                velocity = targetVelocity1; // 910 RPM
-                velocity2 = targetVelocity2; // 1230 RPM
-            } else if (gamepad2.dpad_right) {
-                velocity = 0;
-                velocity2 = 0;
-            } else if (gamepad2.dpad_up) {
-                velocity += 10;
-            } else if (gamepad2.dpad_down) {
-                velocity = Math.max(0, velocity - 10);
-            } else if (gamepad2.a) {
-                velocity2 += 10;
-            } else if (gamepad2.b) {
-                velocity2 = Math.max(0, velocity2 - 10);
+            if (gamepad2.dpad_right) {
+                autoSpeed = false;
+                targetTicks = 0;
+            } else if (startAuto) {
+                autoSpeed = true;
+            } else if (gamepad2.dpad_up || gamepad2.a) {
+                autoSpeed = false;
+                targetTicks += RobotConstants.TELEOP_SHOOTER_VELOCITY_STEP;
+            } else if (gamepad2.dpad_down || gamepad2.b) {
+                autoSpeed = false;
+                targetTicks = Math.max(0, targetTicks - RobotConstants.TELEOP_SHOOTER_VELOCITY_STEP);
             } else if (gamepad2.left_trigger > 0.2) {
-                velocity = 1050;
-                velocity2 = 1280;
+                autoSpeed = false;
+                targetTicks = 1050;
             }
-
-            velocity = Math.max(0, velocity);
-            velocity2 = Math.max(0, velocity2);
-
-            // Set motor encoder velocities directly using tuned PIDF
-            shooterMain.setVelocity(velocity);
-            shooterTop.setVelocity(velocity2);
 
             // ==========================================
             // INTAKE 1 & 2 CONTROLS & BLOCKER SERVO
@@ -240,35 +183,45 @@ public class simple extends LinearOpMode {
 
             intake1Vel = intake1.getVelocity();
 
-            // Gamepad 1 Intake 1 controls OR Gamepad 2 Right Bumper (Shooting)
-            if (gamepad1.right_bumper || gamepad2.right_bumper) {
-                intake1Power = 0.95;
-                intakeStatus = INTAKE_STATUS.INTAKE_STARTED;
-                intakeOn = true;
-                intakeRight.setPower(0.7);
-                intakeLeft.setPower(-0.7);
-            } else if (gamepad1.left_bumper) {
+            // Gamepad 1: tune the two motor power settings independently, once per tap.
+            boolean xPressed = gamepad1.x;
+            boolean bPressed = gamepad1.b;
+            boolean yPressed = gamepad1.y;
+            boolean aPressed = gamepad1.a;
+            if (!intakeAdjustHeld && xPressed != bPressed) {
+                intakePower = Range.clip(intakePower + (bPressed ? POWER_STEP : -POWER_STEP), 0, 1);
+            }
+            if (!shootAdjustHeld && yPressed != aPressed) {
+                shootingPower = Range.clip(shootingPower + (yPressed ? POWER_STEP : -POWER_STEP), 0, 1);
+            }
+            intakeAdjustHeld = xPressed || bPressed;
+            shootAdjustHeld = yPressed || aPressed;
+
+            // Remember the collection state separately from the temporary shooting override.
+            boolean shooting = gamepad2.right_bumper;
+            if (gamepad1.left_bumper) {
                 intake1Power = 0;
                 intakeStatus = INTAKE_STATUS.INTAKE_STOPPED;
                 intakeOn = false;
-                intakeRight.setPower(0);
-                intakeLeft.setPower(0);
+            } else if (gamepad1.right_bumper) {
+                if (!intakeOn) intakeStatus = INTAKE_STATUS.INTAKE_STARTED;
+                intakeOn = true;
             } else if (gamepad1.right_trigger > 0.12) {
+                intakeOn = false;
+                intakeStatus = INTAKE_STATUS.INTAKE_STOPPED;
                 intake1Power = -0.8;
             }
-
-            intake1.setPower(intake1Power);
+            if (intakeOn) intake1Power = intakePower;
+            else if (shooting) intake1Power = 0;
+            intake1.setPower(shooting ? shootingPower : intake1Power);
 
             // Gamepad 2 Intake 2 & Blocker Servo controls
-            if (gamepad2.right_bumper) {
-                intake2.setPower(0.9);
-                intakeRight.setPower(0.7);
-                intakeLeft.setPower(-0.7);
+            if (shooting) {
+                intake2.setPower(shootingPower);
                 blocker.setPosition(blockerOpenPos); // UNBLOCK (0.61)
 
             } else if (gamepad2.left_bumper) {
                 intake2.setPower(0);
-                intakeOn = true;
                 blocker.setPosition(blockerBlockPos); // BLOCK (0.23)
 
             } else if (gamepad2.right_trigger > 0.12) {
@@ -298,7 +251,10 @@ public class simple extends LinearOpMode {
             // INTAKE JAM MONITORING
             // ==========================================
 
-            if (intakeStatus == INTAKE_STATUS.INTAKE_STARTED
+            if (shooting) {
+                // Feed load is not a collection jam. Recheck spin-up when collection resumes.
+                intakeStatus = intakeOn ? INTAKE_STATUS.INTAKE_STARTED : INTAKE_STATUS.INTAKE_STOPPED;
+            } else if (intakeStatus == INTAKE_STATUS.INTAKE_STARTED
                     && intake1Vel > 800) {
 
                 intakeStatus = INTAKE_STATUS.INTAKE_NEED_TO_BE_MONITORED;
@@ -327,57 +283,46 @@ public class simple extends LinearOpMode {
             // MANUAL TURRET ADJUSTMENT
             // ==========================================
 
-            if (gamepad1.dpad_up) {
-                turretSPos += 0.001;
-
-            } else if (gamepad1.dpad_down) {
-                turretSPos -= 0.001;
-
-            } else if (gamepad1.dpad_right) {
-                turretSPos = 0.5;
+            boolean manualAim = gamepad1.dpad_up || gamepad1.dpad_down || gamepad1.dpad_right;
+            if (manualAim) {
+                if (gamepad1.dpad_right) {
+                    aimController.centerTurret();
+                } else {
+                    double step = gamepad1.dpad_up ? RobotConstants.TELEOP_TURRET_POSITION_STEP
+                            : -RobotConstants.TELEOP_TURRET_POSITION_STEP;
+                    aimController.setTurretAngleDeg((turretPosition + step
+                            - RobotConstants.SERVO_FORWARD_0_POS) / RobotConstants.POS_PER_DEGREE);
+                }
             }
 
-            turretSPos = Range.clip(
-                    turretSPos,
-                    RobotConstants.SERVO_LEFT_180_POS,
-                    RobotConstants.SERVO_RIGHT_180_POS
-            );
-
-            boolean manualTurretInput =
-                    gamepad1.dpad_up
-                            || gamepad1.dpad_down
-                            || gamepad1.dpad_right;
-
-            if (manualTurretInput) {
-
-                double manualAngle =
-                        (turretSPos - RobotConstants.SERVO_FORWARD_0_POS)
-                                / RobotConstants.POS_PER_DEGREE;
-
-                aimController.setTurretAngleDeg(manualAngle);
+            // Keep reading distance during manual aiming without automatic servo corrections.
+            TurretAimController.AimStatus aimStatus = aimController.update(!manualAim);
+            turretPosition = aimStatus.servoPosition;
+            if (manualAim || aimStatus.hasTarget) {
                 noTargetTimer.reset();
-            }
-
-            // ==========================================
-            // AUTOMATIC GOAL AIMING
-            // ==========================================
-
-            TurretAimController.AimStatus aimStatus =
-                    aimController.update();
-
-            if (aimStatus.hasTarget) {
-
-                noTargetTimer.reset();
-                turretSPos = aimStatus.servoPosition;
-
-            } else if (noTargetTimer.seconds()
-                    >= NO_TARGET_CENTER_TIMEOUT_SECONDS) {
-
+            } else if (noTargetTimer.seconds() >= NO_TARGET_CENTER_TIMEOUT_SECONDS
+                    && turretPosition != RobotConstants.SERVO_FORWARD_0_POS) {
                 aimController.centerTurret();
-                turretSPos = RobotConstants.SERVO_FORWARD_0_POS;
+                turretPosition = RobotConstants.SERVO_FORWARD_0_POS;
             }
 
-            turretS.setPosition(turretSPos);
+            boolean validDistance = aimStatus.connected && aimStatus.hasTarget
+                    && Double.isFinite(aimStatus.distanceIn) && aimStatus.distanceIn > 0;
+            // Bridge brief vision gaps without reusing a target after a manual stop.
+            if (!autoSpeed) {
+                lastAutoVelocity = 0.0;
+            } else {
+                if (validDistance) {
+                    lastAutoVelocity = mainVelocityForDistance(aimStatus.distanceIn);
+                    sinceValidDistance.reset();
+                } else if (sinceValidDistance.seconds() >= FLYWHEEL_HOLD_SECONDS) {
+                    lastAutoVelocity = 0.0;
+                }
+                // Stay spun up between targets only while distance control is armed.
+                targetTicks = Math.max(NEAR_TICKS, lastAutoVelocity);
+            }
+            shooter.updateTicksPerSecond(targetTicks);
+            targetTicks = shooter.getTargetTicks();
 
             // ==========================================
             // DRIVE CONTROLS (GAMEPAD 1)
@@ -401,27 +346,36 @@ public class simple extends LinearOpMode {
             // TELEMETRY
             // ==========================================
 
-            telemetry.addLine("========== FLYWHEELS (PIDF) ==========");
+            String speedMode;
+            if (!autoSpeed) {
+                speedMode = targetTicks == 0 ? "OFF" : "MANUAL";
+            } else if (validDistance) {
+                speedMode = "AUTO";
+            } else {
+                speedMode = lastAutoVelocity > 0 ? "AUTO - holding speed" : "AUTO - minimum speed";
+            }
+            telemetry.addData("Flywheels (GP2 D-pad left auto, right stop)", speedMode);
+            if (validDistance) {
+                telemetry.addData("Distance (in)", "%.2f", aimStatus.distanceIn);
+            } else {
+                telemetry.addData("Distance (in)", "N/A");
+            }
 
-            telemetry.addData("Flywheel 1 PIDF", "P: %.2f | I: %.2f | D: %.2f | F: %.2f", KP1, KI1, KD1, KF1);
-            telemetry.addData("Flywheel 1 Target", velocity);
-            telemetry.addData("Flywheel 1 Actual", shooterMain.getVelocity());
-            telemetry.addData("Flywheel 1 Error", velocity - shooterMain.getVelocity());
+            telemetry.addData("Shared flywheel target (ticks/s)", "%.0f", targetTicks);
+            telemetry.addData("Main feedback (ticks/s)", "%.0f", shooter.getMainTicks());
+            telemetry.addData("Top feedback (ticks/s)", "%.0f", shooter.getSecondTicks());
+            telemetry.addData("REV velocity control", shooter.validVoltage() ? "Dual encoder" : "VOLTAGE FAULT");
+            telemetry.addData("At speed", shooter.isAtSpeed());
 
-            telemetry.addLine("");
-
-            telemetry.addData("Flywheel 2 PIDF", "P: %.2f | I: %.2f | D: %.2f | F: %.2f", KP2, KI2, KD2, KF2);
-            telemetry.addData("Flywheel 2 Target", velocity2);
-            telemetry.addData("Flywheel 2 Actual", shooterTop.getVelocity());
-            telemetry.addData("Flywheel 2 Error", velocity2 - shooterTop.getVelocity());
-
-            telemetry.addLine("");
+            telemetry.addData("Intake power (GP1 X-/B+)", "%.2f", intakePower);
+            telemetry.addData("Shoot feed (GP1 A-/Y+)", "%.2f", shootingPower);
+            telemetry.addData("Intake 1 power", "%.2f", intake1.getPower());
             telemetry.addData("Intake 1", intake1.getVelocity());
             telemetry.addData("Intake On?", intakeOn);
             telemetry.addData("Intake Status", intakeStatus);
 
             telemetry.addLine("");
-            telemetry.addData("Aim Status", aimStatus.statusText);
+            telemetry.addData("Aim Status", manualAim ? "MANUAL" : aimStatus.statusText);
             telemetry.addData("Limelight Connected", aimStatus.connected);
             telemetry.addData("Has Target", aimStatus.hasTarget);
             telemetry.addData("Aligned", aimStatus.aligned);
@@ -430,17 +384,5 @@ public class simple extends LinearOpMode {
 
             telemetry.update();
         }
-
-        // ==========================================
-        // SHUTDOWN
-        // ==========================================
-
-        aimController.stop();
-
-        shooterMain.setVelocity(0);
-        shooterTop.setVelocity(0);
-
-        intake1.setPower(0);
-        intake2.setPower(0);
     }
 }
