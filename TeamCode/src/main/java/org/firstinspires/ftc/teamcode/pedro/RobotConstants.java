@@ -40,9 +40,16 @@ public final class RobotConstants {
     // Physical Camera & Hive Geometry
     public static final double CAMERA_HEIGHT_IN = 42.0 / 2.54; // Limelight 3A lens center, 42 cm above floor
     public static final double MOUNT_ANGLE_DEG = 24.5;
+    // Eight lens-to-cluster samples, measured distances 54.00 to 79.75 inches.
+    public static final double DISTANCE_SCALE = 1.1188;
+    public static final double DISTANCE_OFFSET_IN = -8.034;
+    public static final double CALIBRATION_MIN_RAW_IN = 55.52;
+    public static final double CALIBRATION_MAX_RAW_IN = 79.22;
     public static final double AIM_KP = 0.16;
     public static final double TARGET_HEIGHT_IN = 49.5;    // Height of the 4-tag row center
-    public static final double TAG_SPACING_IN = 6.0;       // Center-to-center spacing between adjacent tags
+    // All four hive rows use 3.25-inch tags and edge gaps of 0.50, 2.20, 0.50 inches.
+    public static final double INNER_TAG_OFFSET_IN = (3.25 + 2.20) / 2.0;
+    public static final double OUTER_TAG_OFFSET_IN = INNER_TAG_OFFSET_IN + 3.25 + 0.50;
 
     public static final double RED_HIVE_X = 46.5;
     public static final double BLUE_HIVE_X = 46.5;
@@ -78,18 +85,15 @@ public final class RobotConstants {
     public static final DcMotor.Direction SHOOTER_TOP_DIRECTION = DcMotor.Direction.FORWARD;
     public static final double SHOOTER_TICKS_PER_REV = 28.0;
 
-    // ShooterController uses the REV velocity PIDF configured for each motor port.
     public static final double AUTO_FLOWER_UP_POSITION = 0.88;
     public static final double AUTO_FLOWER_DOWN_POSITION = 0.335;
 
 
+    // Baselines for the legacy PID tuner only.
     public static final PIDFCoefficients AUTO_MAIN_FLYWHEEL_PIDF =
-            new PIDFCoefficients(MAIN_SHOOTER_P, MAIN_SHOOTER_I, MAIN_SHOOTER_D, MAIN_SHOOTER_F);
+            new PIDFCoefficients(8.0, 0.0, 0.0, 14.37);
     public static final PIDFCoefficients AUTO_TOP_FLYWHEEL_PIDF =
-            new PIDFCoefficients(TOP_SHOOTER_P, TOP_SHOOTER_I, TOP_SHOOTER_D, TOP_SHOOTER_F);
-
-    public static final double AUTO_FLOWER_UP_POSITION = 0.88;
-    public static final double AUTO_FLOWER_DOWN_POSITION = 0.335;
+            new PIDFCoefficients(8.0, 0.0, 0.0, 15.81);
 
     // TeleOp Constants
     public static final double TELEOP_MAIN_SHOOTER_P = 4.0;
@@ -122,10 +126,11 @@ public final class RobotConstants {
     public static final double TOP_ROLLER_RPM_OFFSET = 0.0;
     public static final double TOP_ROLLER_RPM_RATIO = 1.412;
 
-    // Shared 1:1 flywheel distance-to-RPM curve.
-    public static final double BASE_SHOOTER_RPM = 2200.0;
-    public static final double SHOOTER_RPM_PER_INCH = 18.0;
-    public static final double MIN_SHOOTER_RPM = 1800.0;
+    // No-target fallback and motor limits.
+    // Keep the flywheel at the lowest calibrated shot speed while automatic spin is armed.
+    public static final double AUTO_STANDBY_TICKS_PER_SECOND = 1410.0;
+    public static final double BASE_SHOOTER_RPM =
+            AUTO_STANDBY_TICKS_PER_SECOND * 60.0 / SHOOTER_TICKS_PER_REV;
     public static final double MAX_SHOOTER_RPM = 3800.0;
     public static final double SHOOTER_RPM_TOLERANCE = 75.0;
 }

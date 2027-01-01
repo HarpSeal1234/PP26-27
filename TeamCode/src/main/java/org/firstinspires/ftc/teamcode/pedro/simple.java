@@ -22,17 +22,7 @@ public class simple extends LinearOpMode {
     public Servo flower = null;
     public Servo blocker = null;
 
-    // Diagonal camera distance in inches and encoder velocities in ticks per second.
-    private static final double NEAR_IN = 64.0;
-    private static final double FAR_IN = 74.9;
-    private static final double NEAR_TICKS = 910.0;
-    private static final double FAR_TICKS = 980.0;
     private static final double FLYWHEEL_HOLD_SECONDS = 1.5;
-
-    private static double mainVelocityForDistance(double inches) {
-        double fraction = Range.clip((inches - NEAR_IN) / (FAR_IN - NEAR_IN), 0.0, 1.0);
-        return NEAR_TICKS + fraction * (FAR_TICKS - NEAR_TICKS);
-    }
 
     // ==========================================
     // SERVO POSITIONS
@@ -313,13 +303,14 @@ public class simple extends LinearOpMode {
                 lastAutoVelocity = 0.0;
             } else {
                 if (validDistance) {
-                    lastAutoVelocity = mainVelocityForDistance(aimStatus.distanceIn);
+                    lastAutoVelocity = ShooterController.targetTicksForDistance(aimStatus.distanceIn);
+                    shooter.updateAutoHood(aimStatus.distanceIn);
                     sinceValidDistance.reset();
                 } else if (sinceValidDistance.seconds() >= FLYWHEEL_HOLD_SECONDS) {
                     lastAutoVelocity = 0.0;
                 }
                 // Stay spun up between targets only while distance control is armed.
-                targetTicks = Math.max(NEAR_TICKS, lastAutoVelocity);
+                targetTicks = Math.max(RobotConstants.AUTO_STANDBY_TICKS_PER_SECOND, lastAutoVelocity);
             }
             shooter.updateTicksPerSecond(targetTicks);
             targetTicks = shooter.getTargetTicks();
@@ -352,7 +343,7 @@ public class simple extends LinearOpMode {
             } else if (validDistance) {
                 speedMode = "AUTO";
             } else {
-                speedMode = lastAutoVelocity > 0 ? "AUTO - holding speed" : "AUTO - minimum speed";
+                speedMode = lastAutoVelocity > 0 ? "AUTO - holding speed" : "AUTO - standby";
             }
             telemetry.addData("Flywheels (GP2 D-pad left auto, right stop)", speedMode);
             if (validDistance) {
@@ -361,6 +352,9 @@ public class simple extends LinearOpMode {
                 telemetry.addData("Distance (in)", "N/A");
             }
 
+            if (Double.isFinite(shooter.getHoodCommand())) {
+                telemetry.addData("Last hood command", "%.3f", shooter.getHoodCommand());
+            }
             telemetry.addData("Shared flywheel target (ticks/s)", "%.0f", targetTicks);
             telemetry.addData("Main feedback (ticks/s)", "%.0f", shooter.getMainTicks());
             telemetry.addData("Top feedback (ticks/s)", "%.0f", shooter.getSecondTicks());

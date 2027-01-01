@@ -30,20 +30,20 @@ public abstract class BaseBiobuzzTele extends LinearOpMode {
             while (opModeIsActive()) {
                 TurretAimController.AimStatus aim = turret.update();
 
-                double targetRpm = shooter.calculateTargetRpm(aim.distanceIn);
-
                 boolean shootCmd = gamepad1.right_trigger > 0.2 || gamepad2.right_trigger > 0.2;
                 boolean intakeCmd = gamepad1.left_trigger > 0.2 || gamepad2.left_trigger > 0.2;
                 boolean ejectCmd = gamepad1.b || gamepad2.b;
                 boolean forceFeedCmd = gamepad1.right_bumper || gamepad2.right_bumper;
 
+                boolean live = aim.connected && aim.hasTarget
+                        && Double.isFinite(aim.distanceIn) && aim.distanceIn > 0;
                 if (shootCmd) {
-                    shooter.setTargetRpm(targetRpm);
+                    shooter.setVelocityForDistance(live ? aim.distanceIn : Double.NaN);
                 } else {
                     shooter.stop();
                 }
 
-                boolean readyToShoot = aim.aligned && shooter.isAtSpeed();
+                boolean readyToShoot = shootCmd && live && aim.aligned && shooter.isAtSpeed();
 
                 if (ejectCmd) {
                     intake.eject();
@@ -66,6 +66,9 @@ public abstract class BaseBiobuzzTele extends LinearOpMode {
                 }
                 telemetry.addData("Turret Angle (deg)", "%.1f", aim.turretAngleDeg);
                 telemetry.addLine("----------------------------------------");
+                if (Double.isFinite(shooter.getHoodCommand())) {
+                    telemetry.addData("Last hood command", "%.3f", shooter.getHoodCommand());
+                }
                 telemetry.addData("Flywheel target (RPM)", "%.0f", shooter.getTargetRpm());
                 telemetry.addData("Motor RPM (shooterMain / shooterTop)", "%.0f / %.0f",
                         shooter.getCurrentMainRpm(), shooter.getCurrentSecondRpm());

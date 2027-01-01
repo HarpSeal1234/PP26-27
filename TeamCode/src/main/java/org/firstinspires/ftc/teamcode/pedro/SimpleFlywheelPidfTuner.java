@@ -11,6 +11,9 @@ import com.qualcomm.robotcore.util.Range;
 
 @TeleOp(name = "Simple Flywheel PIDF Tuner", group = "Tuning")
 public class SimpleFlywheelPidfTuner extends LinearOpMode {
+    private static final int SPEED_FLOOR = 1300;
+    private static final double START_P = 3.0;
+    private static final double START_F = 14.0;
     private static final int MAX_TARGET = (int) (RobotConstants.MAX_SHOOTER_RPM
             * RobotConstants.SHOOTER_TICKS_PER_REV / 600) * 10;
 
@@ -37,8 +40,8 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
 
     private DcMotor intake1, intake2;
     private Servo blocker;
-    private int target = 900; // Both motors drive the same shaft through 1:1 belts.
-    private double shootingPower = 0.60;
+    private int target = 1400; // Both motors drive the same shaft through 1:1 belts.
+    private double shootingPower = 0.80;
 
     private void setFeed(Feed mode) {
         boolean shooting = mode == Feed.SHOOT;
@@ -52,9 +55,6 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
         ShooterController shooter = new ShooterController(hardwareMap);
         PIDFCoefficients originalMain = shooter.getMainPidf();
         PIDFCoefficients originalTop = shooter.getTopPidf();
-        PIDFCoefficients mainGains = originalMain;
-        PIDFCoefficients topGains = originalTop;
-        boolean edited = false;
         double mainPeak = 0, secondPeak = 0;
         double mainMin = 0, secondMin = 0;
         double mainAmps = 0, secondAmps = 0;
@@ -71,7 +71,7 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
         setFeed(feed);
         int burst = 0;
         Gain[] gains = Gain.values();
-        int index = 0;
+        int index = Gain.F.ordinal();
         boolean running = false;
         Gamepad current = new Gamepad();
         Gamepad previous = new Gamepad();
@@ -83,14 +83,17 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
         telemetry.addLine("Hold D-pad left to load or RT to shoot after spin-up.");
         telemetry.addLine("Hood: preview with D-pad up/down, X applies and enables live steps.");
         telemetry.addData("Shared target", "%d ticks/s | REV dual encoder", target);
-        showGains("Main", mainGains);
-        showGains("Top", topGains);
+        telemetry.addData("Base P/I/D/F at 12.3 V", "%.2f / 0 / 0 / %.2f", START_P, START_F);
+        showGains("Original main", originalMain);
+        showGains("Original top", originalTop);
         telemetry.update();
         waitForStart();
         if (isStopRequested()) return;
         current.copy(gamepad1);
 
         try {
+            PIDFCoefficients trial = new PIDFCoefficients(START_P, 0, 0, START_F, MotorControlAlgorithm.PIDF);
+            shooter.setBasePidf(trial);
             aimController.start();
             while (opModeIsActive()) {
                 previous.copy(current);
@@ -103,45 +106,23 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
                     mainPeak = secondPeak = 0;
                 }
 
-                // Require a new press after PLAY or a stop. Never restart a held feed.
                 boolean shoot = current.right_trigger > 0.5;
                 boolean load = current.dpad_left;
-                Feed next = Feed.OFF;
-                if (!current.b) {
-                    if (shoot && wasRunning && target > 0
-                            && (feed == Feed.SHOOT || previous.right_trigger <= 0.5)) {
-                        next = Feed.SHOOT;
-                    } else if (!shoot && load && (feed == Feed.LOAD || !previous.dpad_left)) {
-                        next = Feed.LOAD;
-                    }
-                }
-                if (next != feed) {
-                    feed = next;
-                    setFeed(feed);
-                    if (feed == Feed.SHOOT) {
-                        burst++;
-                        mainMin = secondMin = Double.POSITIVE_INFINITY;
-                    }
-                }
-
-                if (feed != Feed.SHOOT && current.y && !previous.y) {
+                if (!shoot && current.y && !previous.y) {
                     index = (index + 1) % gains.length;
                 }
                 Gain gain = gains[index];
                 double step = gain == Gain.I || gain == Gain.D ? 0.01 : 0.1;
                 if (current.left_trigger > 0.5) step /= 10;
-                if (feed != Feed.SHOOT) {
+                if (!shoot) {
                     int change = (current.right_bumper && !previous.right_bumper ? 1 : 0)
                             - (current.left_bumper && !previous.left_bumper ? 1 : 0);
                     if (current.dpad_right) {
                         shootingPower = Range.clip(shootingPower + change * 0.05, 0.0, 1.0);
                     } else if (change != 0 && !current.b) {
                         // Apply the same adjustment without discarding per-port calibration.
-                        edited = true;
-                        shooter.setVelocityPidf(adjusted(mainGains, gain, change * step),
-                                adjusted(topGains, gain, change * step));
-                        mainGains = shooter.getMainPidf();
-                        topGains = shooter.getTopPidf();
+                        trial = adjusted(trial, gain, change * step);
+                        shooter.setBasePidf(trial);
                         mainPeak = secondPeak = 0;
                     }
 
@@ -149,7 +130,7 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
                             - (current.dpad_down && !previous.dpad_down ? 1 : 0);
                     if (!current.b && !load && !current.dpad_right) {
                         if (current.left_trigger > 0.5 && direction != 0) {
-                            target = Range.clip(target + direction * 10, 0, MAX_TARGET);
+                            target = Range.clip(target + direction * 10, SPEED_FLOOR + 10, MAX_TARGET);
                             mainPeak = secondPeak = 0;
                         } else if (current.left_trigger < 0.1) {
                             hoodPercent = Range.clip(hoodPercent + direction, 0, 100);
@@ -167,13 +148,35 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
                 double main = shooter.getMainTicks();
                 double second = shooter.getSecondTicks();
                 double actualTarget = shooter.getTargetTicks();
+                boolean aboveFloor = actualTarget > 0 && main > SPEED_FLOOR && second > SPEED_FLOOR;
+                // Include the sample that stopped a burst, even if the speed just dropped.
+                if (feed == Feed.SHOOT && actualTarget > 0) {
+                    mainMin = Math.min(mainMin, main);
+                    secondMin = Math.min(secondMin, second);
+                }
+                // Require a new press after PLAY or a stop. Never restart a held feed.
+                Feed next = Feed.OFF;
+                if (!current.b) {
+                    if (shoot && wasRunning && aboveFloor
+                            && (feed == Feed.SHOOT || previous.right_trigger <= 0.5)) {
+                        next = Feed.SHOOT;
+                    } else if (!shoot && load && (feed == Feed.LOAD || !previous.dpad_left)) {
+                        next = Feed.LOAD;
+                    }
+                }
+                if (next != feed) {
+                    feed = next;
+                    setFeed(feed);
+                    if (feed == Feed.SHOOT) {
+                        burst++;
+                        mainMin = main;
+                        secondMin = second;
+                    }
+                }
+
                 if (actualTarget > 0) {
                     mainPeak = Math.max(mainPeak, main - actualTarget);
                     secondPeak = Math.max(secondPeak, second - actualTarget);
-                }
-                if (feed == Feed.SHOOT) {
-                    mainMin = Math.min(mainMin, main);
-                    secondMin = Math.min(secondMin, second);
                 }
                 long now = System.nanoTime();
                 if (now - lastCurrentRead >= 200_000_000L) {
@@ -201,10 +204,16 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
                                 : shooter.isAtSpeed() ? "AT SPEED" : "RUN", shooter.getVoltage());
                 telemetry.addData("Current (A)", "Main %.2f | Top %.2f", mainAmps, secondAmps);
                 telemetry.addData("Peak overshoot", "Main %.0f | Top %.0f", mainPeak, secondPeak);
-                showGains("Main", mainGains);
-                showGains("Top", topGains);
+                showGains("Both base", trial);
+                if (actualTarget > 0) {
+                    telemetry.addData("Applied F (both)", "%.3f", shooter.getAppliedF());
+                }
                 telemetry.addData("Editing", "%s | step %.6f", gain, step);
-                telemetry.addData("Feed", "%s | Hold D-pad left to load, RT to shoot", feed);
+                telemetry.addData("Feed", "%s | Both > %d ticks/s: %s", feed, SPEED_FLOOR,
+                        aboveFloor ? "YES" : "NO");
+                if (shoot && feed != Feed.SHOOT) {
+                    telemetry.addLine("Release RT and press again once both motors exceed the minimum.");
+                }
                 telemetry.addData("Shoot power", "%.2f | Hold D-pad right + LB/RB -/+ 0.05", shootingPower);
                 if (burst > 0) {
                     telemetry.addData("Burst minimum (ticks/s)", "#%d  Main %.0f | Top %.0f",
@@ -216,10 +225,13 @@ public class SimpleFlywheelPidfTuner extends LinearOpMode {
                 sleep(10);
             }
         } finally {
-            shooter.stop();
-            setFeed(Feed.OFF);
-            aimController.stop();
-            if (edited) shooter.setVelocityPidf(originalMain, originalTop);
+            try {
+                shooter.stop();
+                setFeed(Feed.OFF);
+                aimController.stop();
+            } finally {
+                shooter.setVelocityPidf(originalMain, originalTop);
+            }
         }
     }
 }

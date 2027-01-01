@@ -30,6 +30,7 @@ public class TurretAimController {
         public final String visibleTagIds;
         public final double centerTxDeg;
         public final double centerTyDeg;
+        public final double rawDistanceIn;
         public final double distanceIn;      // Straight-line diagonal distance (camera to cluster center)
         public final double turretAngleDeg;
         public final double servoPosition;
@@ -47,7 +48,8 @@ public class TurretAimController {
             this.visibleTagIds = visibleTagIds;
             this.centerTxDeg = centerTxDeg;
             this.centerTyDeg = centerTyDeg;
-            this.distanceIn = distanceIn;
+            this.rawDistanceIn = distanceIn;
+            this.distanceIn = calibratedDistanceIn(distanceIn);
             this.turretAngleDeg = turretAngleDeg;
             this.servoPosition = servoPosition;
         }
@@ -145,19 +147,77 @@ public class TurretAimController {
         turretServo.setPosition(turretPos);
     }
 
-    // Identifies the camera frame consumed by the most recent update.
+    /**
+     * Presets the turret once before vision tracking. Coordinates must share the same
+     * Pedro field frame, and heading is counterclockwise from +X in degrees.
+     * Use the turret pivot's field coordinates if it is offset from the robot center.
+     */
+    public void pointTowardFieldTarget(double pivotX, double pivotY, double headingDeg,
+                                       double targetX, double targetY) {
+        double dx = targetX - pivotX;
+        double dy = targetY - pivotY;
+        if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(headingDeg)
+                || (dx == 0.0 && dy == 0.0)) {
+            return;
+        }
+
+        double bearingDeg = Math.toDegrees(Math.atan2(dy, dx));
+        double clockwiseTurnDeg = Math.IEEEremainder(headingDeg - bearingDeg, 360.0);
+        setTurretAngleDeg(RobotConstants.TURN_SIGN * clockwiseTurnDeg);
+        prevTx = Double.NaN;
+        prevClusterName = "";
+    }
+
+    /** Seeds pose tracking from a mapped HIVE when entering a shooting zone. */
+    public void acquireMappedHive(double pivotX, double pivotY, double headingDeg,
+                                  double targetX, double targetY) {
+        if (!Double.isFinite(pivotX) || !Double.isFinite(pivotY) || !Double.isFinite(headingDeg)
+                || !Double.isFinite(targetX) || !Double.isFinite(targetY)) {
+            return;
+        }
+        boolean hasVisionLock = headingLockAcquired && latestStatus.connected && latestStatus.hasTarget;
+        if (hasVisionLock && !hivePositionFromMap && Double.isFinite(hiveX)) {
+            return;
+        }
+        if (!hasVisionLock) {
+            pointTowardFieldTarget(pivotX, pivotY, headingDeg, targetX, targetY);
+        }
+        hiveX = targetX;
+        hiveY = targetY;
+        hivePositionFromMap = true;
+        headingLockAcquired = true;
+        lastPivotX = pivotX;
+        lastPivotY = pivotY;
+        lastChassisHeadingDeg = headingDeg;
+    }
+
     double getLastCameraTimestamp() {
         return lastCameraTimestamp;
     }
 
-    public AimStatus update() {
-        return update(true);
+    AimStatus update(boolean autoAim) {
+        return update(Double.NaN, Double.NaN, Double.NaN, autoAim);
     }
 
-    /** Read vision even when the driver has manual control of the turret. */
-    AimStatus update(boolean autoAim) {
-        if (!autoAim) prevTx = Double.NaN;
+    public AimStatus update() {
+        return update(Double.NaN);
+    }
 
+    /**
+     * Tracks with an optional chassis heading in degrees, positive counterclockwise.
+     * After observing a target, turret rotation offsets chassis rotation even between tag frames.
+     */
+    public AimStatus update(double chassisHeadingDeg) {
+        return update(Double.NaN, Double.NaN, chassisHeadingDeg);
+    }
+
+    /** Uses a consistent odometry frame with pivot coordinates in inches and heading in degrees. */
+    public AimStatus update(double pivotX, double pivotY, double chassisHeadingDeg) {
+        return update(pivotX, pivotY, chassisHeadingDeg, true);
+    }
+
+    private AimStatus update(double pivotX, double pivotY, double chassisHeadingDeg, boolean autoAim) {
+        if (!autoAim) prevTx = Double.NaN;
         LLResult result = limelight.getLatestResult();
         boolean connected = limelight.isConnected();
 
@@ -194,7 +254,7 @@ public class TurretAimController {
             return latestStatus;
         }
 
-        ClusterTarget target = findBestCluster(result, allianceTarget);
+        ClusterTarget target = findBestCluster(result, allianceTarget, tagFirstSeenNanos, frameFirstSeenNanos);
         if (target == null) {
             prevTx = Double.NaN;
             prevClusterName = "";
@@ -217,7 +277,15 @@ public class TurretAimController {
             return latestStatus;
         }
 
-        boolean readyToUpdateServo = autoAim && newFrame && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
+        if (connected && newFrame && Double.isFinite(chassisHeadingDeg)) {
+            headingLockAcquired = true;
+            if (!waitingForTurnFrame && Math.abs(target.tx) <= RobotConstants.AIM_TOLERANCE_DEG) {
+                rememberHivePosition(pivotX, pivotY, chassisHeadingDeg, currentAngleDeg, target);
+            }
+        }
+
+        boolean readyToUpdateServo = autoAim && newFrame && !waitingForTurnFrame
+                && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
 
         if (readyToUpdateServo) {
             if (Math.abs(target.tx) > RobotConstants.DEADBAND_DEG) {
@@ -249,7 +317,56 @@ public class TurretAimController {
         return latestStatus;
     }
 
-    static ClusterTarget findBestCluster(LLResult result, AllianceTarget alliance) {
+    private void rememberHivePosition(double pivotX, double pivotY, double headingDeg,
+                                      double servoAngleDeg, ClusterTarget target) {
+        double heightIn = RobotConstants.TARGET_HEIGHT_IN - RobotConstants.CAMERA_HEIGHT_IN;
+        if (!Double.isFinite(pivotX) || !Double.isFinite(pivotY)
+                || !Double.isFinite(target.diagonalDistanceIn) || target.diagonalDistanceIn <= heightIn) {
+            return;
+        }
+        double horizontalRangeIn = Math.sqrt(target.diagonalDistanceIn * target.diagonalDistanceIn
+                - heightIn * heightIn);
+        double bearingRad = Math.toRadians(headingDeg - RobotConstants.TURN_SIGN * servoAngleDeg - target.tx);
+        hiveX = pivotX + horizontalRangeIn * Math.cos(bearingRad);
+        hiveY = pivotY + horizontalRangeIn * Math.sin(bearingRad);
+        hivePositionFromMap = false;
+    }
+
+    private boolean compensateChassisMotion(double pivotX, double pivotY, double headingDeg, long nowNanos) {
+        double previousHeadingDeg = lastChassisHeadingDeg;
+        double previousX = lastPivotX;
+        double previousY = lastPivotY;
+        lastChassisHeadingDeg = headingDeg;
+        lastPivotX = pivotX;
+        lastPivotY = pivotY;
+        if (!Double.isFinite(headingDeg) || !Double.isFinite(previousHeadingDeg) || !headingLockAcquired) {
+            return false;
+        }
+
+        double turnDeg = Math.IEEEremainder(headingDeg - previousHeadingDeg, 360.0);
+        double bearingChangeDeg = 0.0;
+        if (Double.isFinite(hiveX) && Double.isFinite(previousX) && Double.isFinite(previousY)
+                && Double.isFinite(pivotX) && Double.isFinite(pivotY)) {
+            double previousBearing = Math.atan2(hiveY - previousY, hiveX - previousX);
+            double currentBearing = Math.atan2(hiveY - pivotY, hiveX - pivotX);
+            bearingChangeDeg = Math.IEEEremainder(Math.toDegrees(currentBearing - previousBearing), 360.0);
+        }
+
+        double correctionDeg = turnDeg - bearingChangeDeg;
+        if (Math.abs(correctionDeg) >= 0.02) {
+            double servoAngleDeg = (turretPos - RobotConstants.SERVO_FORWARD_0_POS)
+                    / RobotConstants.POS_PER_DEGREE;
+            applyTurretAngleDeg(servoAngleDeg + RobotConstants.TURN_SIGN * correctionDeg);
+        }
+        if (Math.abs(turnDeg) >= 0.25 || Math.abs(bearingChangeDeg) >= 0.25) {
+            lastChassisTurnNanos = nowNanos;
+            prevTx = Double.NaN;
+        }
+        return lastChassisTurnNanos != 0 && nowNanos - lastChassisTurnNanos < TURN_VISION_SETTLE_NANOS;
+    }
+
+    static ClusterTarget findBestCluster(LLResult result, AllianceTarget alliance,
+                                         Map<Integer, Long> tagFirstSeenNanos, long frameFirstSeenNanos) {
         int hive1Start = (alliance == AllianceTarget.RED_HIVES) ? 30 : 38;
         int hive2Start = (alliance == AllianceTarget.RED_HIVES) ? 34 : 42;
         String hive1Name = (alliance == AllianceTarget.RED_HIVES) ? "Red Hive 1 (30-33)" : "Blue Hive 1 (38-41)";
@@ -277,14 +394,15 @@ public class TurretAimController {
         }
 
         if (hive1Area >= hive2Area) {
-            return buildRowCenteredCluster(hive1Name, hive1Tags, hive1Start);
+            return buildRowCenteredCluster(hive1Name, hive1Tags, hive1Start, tagFirstSeenNanos, frameFirstSeenNanos);
         } else {
-            return buildRowCenteredCluster(hive2Name, hive2Tags, hive2Start);
+            return buildRowCenteredCluster(hive2Name, hive2Tags, hive2Start, tagFirstSeenNanos, frameFirstSeenNanos);
         }
     }
 
-    private ClusterTarget buildRowCenteredCluster(
-            String name, List<LLResultTypes.FiducialResult> tags, int baseId) {
+    private static ClusterTarget buildRowCenteredCluster(
+            String name, List<LLResultTypes.FiducialResult> tags, int baseId,
+            Map<Integer, Long> tagFirstSeenNanos, long frameFirstSeenNanos) {
         double sumRawTx = 0.0;
         double sumRawTy = 0.0;
         double sumStableTy = 0.0;
@@ -306,7 +424,7 @@ public class TurretAimController {
                 stableTagCount++;
             }
             tagIds.add(tagId);
-            sumTagOffsetX += getRowOffsetFromCenterInches(baseId, tagId - baseId);
+            sumTagOffsetX += getRowOffsetFromCenterInches(tagId - baseId);
         }
         int count = tags.size();
         double avgRawTx = sumRawTx / count;
@@ -327,27 +445,29 @@ public class TurretAimController {
         double distanceIn = stableTagCount > 0 ? estimateDiagonalDistanceFromTy(distanceTy) : -1.0;
         return new ClusterTarget(name, count, tagIds.toString(), centerTx, distanceTy, distanceIn);
     }
-    private static double getRowOffsetFromCenterInches(int baseId, int indexInRow) {
-        if (baseId == 30) {
-            // 3.25 in tags with edge gaps of 0.5, 2.2, and 0.5 in.
-            double innerOffsetIn = (3.25 + 2.2) / 2.0;
-            double outerOffsetIn = innerOffsetIn + 3.25 + 0.5;
-            switch (indexInRow) {
-                case 0: return -outerOffsetIn;
-                case 1: return -innerOffsetIn;
-                case 2: return innerOffsetIn;
-                case 3: return outerOffsetIn;
-                default: return 0.0;
-            }
-        }
+
+    // Camera-relative offsets in tag ID order, independent of the field X axis.
+    private static double getRowOffsetFromCenterInches(int indexInRow) {
         switch (indexInRow) {
-            case 0: return -1.5 * RobotConstants.TAG_SPACING_IN;
-            case 1: return -0.5 * RobotConstants.TAG_SPACING_IN;
-            case 2: return +0.5 * RobotConstants.TAG_SPACING_IN;
-            case 3: return +1.5 * RobotConstants.TAG_SPACING_IN;
+            case 0: return -RobotConstants.OUTER_TAG_OFFSET_IN;
+            case 1: return -RobotConstants.INNER_TAG_OFFSET_IN;
+            case 2: return RobotConstants.INNER_TAG_OFFSET_IN;
+            case 3: return RobotConstants.OUTER_TAG_OFFSET_IN;
             default: return 0.0;
         }
     }
+
+    /** Correct the reported diagonal distance without altering the vision geometry. */
+    static double calibratedDistanceIn(double rawIn) {
+        if (!Double.isFinite(rawIn) || rawIn <= 0) return rawIn;
+        // Limit the correction, not the reading, beyond the observed camera range.
+        double sample = clamp(rawIn, RobotConstants.CALIBRATION_MIN_RAW_IN,
+                RobotConstants.CALIBRATION_MAX_RAW_IN);
+        double correction = (RobotConstants.DISTANCE_SCALE - 1.0) * sample
+                + RobotConstants.DISTANCE_OFFSET_IN;
+        return rawIn + correction;
+    }
+
     private static double estimateDiagonalDistanceFromTy(double tyDeg) {
         double elevationDeg = RobotConstants.MOUNT_ANGLE_DEG + tyDeg;
         if (elevationDeg <= 0.0 || elevationDeg >= 90.0) {

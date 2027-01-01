@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.MotorControlAlgorithm;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
@@ -14,12 +15,18 @@ public class ShooterController {
     private final DcMotorEx secondMotor;
     private final HardwareMap hardwareMap;
     private Servo hood;
+    private double hoodCommand = Double.NaN;
 
     private final VoltageSensor battery;
     private double targetTicks;
     private double mainTicks;
     private double secondTicks;
     private double volts;
+    static final double REFERENCE_VOLTS = 12.3;
+    private PIDFCoefficients basePidf =
+            new PIDFCoefficients(3.0, 0, 0, 13.9, MotorControlAlgorithm.PIDF);
+    private double appliedVolts = Double.NaN;
+    private double appliedF = Double.NaN;
 
     public ShooterController(HardwareMap hardwareMap) {
         mainMotor = hardwareMap.get(DcMotorEx.class, RobotConstants.SHOOTER_MAIN_MOTOR_NAME);
@@ -34,15 +41,38 @@ public class ShooterController {
     public void setHoodPosition(double position) {
         if (Double.isFinite(position)) {
             if (hood == null) hood = hardwareMap.get(Servo.class, RobotConstants.HOOD_SERVO_NAME);
-            hood.setPosition(clamp(position, 0.0, 1.0));
+            hoodCommand = clamp(position, 0.0, 1.0);
+            hood.setPosition(hoodCommand);
         }
     }
+
+    // Median hood settings in the three distance bands from the December 31 shot log.
+    static double hoodForDistance(double inches) {
+        if (!Double.isFinite(inches) || inches <= 0) return Double.NaN;
+        if (inches <= 48.0) return 0.53;
+        if (inches < 55.0) return 0.53 + 0.01 * (inches - 48.0) / 7.0;
+        if (inches < 66.0) return 0.54 + 0.01 * (inches - 55.0) / 11.0;
+        return 0.55;
+    }
+
+    void updateAutoHood(double inches) {
+        updateHoodCommand(hoodForDistance(inches));
+    }
+
+    void updateHoodCommand(double position) {
+        if (!Double.isFinite(position)) return;
+        // Ignore sub-step camera jitter while retaining the last command on target loss.
+        if (!Double.isFinite(hoodCommand) || Math.abs(position - hoodCommand) >= 0.001) {
+            setHoodPosition(position);
+        }
+    }
+
+    double getHoodCommand() { return hoodCommand; }
 
     private static void configureMotor(DcMotorEx motor, DcMotor.Direction direction) {
         motor.setPower(0);
         motor.setDirection(direction);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        // Keep each port's configured REV velocity coefficients unless explicitly tuning.
         motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         motor.setVelocity(0);
     }
@@ -60,14 +90,41 @@ public class ShooterController {
         secondMotor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, top);
     }
 
-    /** Computes flywheel target RPM from diagonal distance (inches). */
-    public double calculateTargetRpm(double diagonalDistanceIn) {
-        if (diagonalDistanceIn <= 0.0) {
-            return RobotConstants.BASE_SHOOTER_RPM;
+    void setBasePidf(PIDFCoefficients gains) {
+        basePidf = gains;
+        appliedVolts = Double.NaN;
+    }
+
+    double getAppliedF() { return appliedF; }
+
+    private void updateCompensation() {
+        volts = battery.getVoltage();
+        if (!validVoltage()) {
+            if (targetTicks > 0) stop();
+            appliedVolts = appliedF = Double.NaN;
+            return;
         }
-        double rawRpm = RobotConstants.BASE_SHOOTER_RPM
-                + (RobotConstants.SHOOTER_RPM_PER_INCH * diagonalDistanceIn);
-        return clamp(rawRpm, RobotConstants.MIN_SHOOTER_RPM, RobotConstants.MAX_SHOOTER_RPM);
+        // Avoid rewriting both hub ports for small sensor fluctuations.
+        if (targetTicks == 0 || Math.abs(volts - appliedVolts) < 0.05) return;
+        double f = basePidf.f * REFERENCE_VOLTS / volts;
+        PIDFCoefficients gains = new PIDFCoefficients(basePidf.p, basePidf.i, basePidf.d,
+                f, MotorControlAlgorithm.PIDF);
+        setVelocityPidf(gains, gains);
+        appliedF = f;
+        appliedVolts = volts;
+    }
+
+    /** Input is already calibrated lens-to-cluster distance. See TeamCode/shot-calibration-2026-12-31.md. */
+    static double targetTicksForDistance(double inches) {
+        if (!Double.isFinite(inches) || inches <= 0) return 0;
+        double distance = clamp(inches, 46.9, 75.5);
+        double ticks = 1213.0 + 4.16 * distance;
+        return 10.0 * Math.round(ticks / 10.0);
+    }
+
+    public double calculateTargetRpm(double diagonalDistanceIn) {
+        double ticks = targetTicksForDistance(diagonalDistanceIn);
+        return ticks > 0 ? ticksPerSecToRpm(ticks) : RobotConstants.BASE_SHOOTER_RPM;
     }
 
     /** Set a shared shaft target. Each REV motor port regulates its own velocity. */
@@ -78,14 +135,18 @@ public class ShooterController {
     void updateTicksPerSecond(double ticks) {
         targetTicks = Double.isFinite(ticks)
                 ? clamp(ticks, 0, rpmToTicksPerSec(RobotConstants.MAX_SHOOTER_RPM)) : 0;
-        volts = battery.getVoltage();
-        if (!validVoltage()) targetTicks = 0;
+        updateCompensation();
         setVelocity(targetTicks);
-        refreshFeedback();
+        readEncoders();
     }
 
     /** Autonomous commands set the target once and poll both encoders until ready. */
     void refreshFeedback() {
+        updateCompensation();
+        readEncoders();
+    }
+
+    private void readEncoders() {
         mainTicks = mainMotor.getVelocity();
         secondTicks = secondMotor.getVelocity();
     }
@@ -100,6 +161,7 @@ public class ShooterController {
     }
 
     public double setVelocityForDistance(double diagonalDistanceIn) {
+        updateAutoHood(diagonalDistanceIn);
         setTargetRpm(calculateTargetRpm(diagonalDistanceIn));
         return getTargetRpm();
     }

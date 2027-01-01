@@ -28,6 +28,7 @@ public class LimelightDistanceTuner extends LinearOpMode {
         String cluster = "";
         double lastFrame = Double.NaN;
         long frameTime = 0;
+        java.util.Map<Integer, Long> tagTimes = new java.util.HashMap<>();
         Gamepad now = new Gamepad();
         Gamepad prev = new Gamepad();
 
@@ -73,10 +74,11 @@ public class LimelightDistanceTuner extends LinearOpMode {
                         || System.nanoTime() - frameTime >= RobotConstants.MAX_FRAME_AGE_MS * 1_000_000L) {
                     status = "Stale frame";
                 } else {
-                    target = TurretAimController.findBestCluster(result, alliance);
+                    target = TurretAimController.findBestCluster(result, alliance, tagTimes, frameTime);
                     status = target == null ? "No matching cluster" : target.name;
                 }
 
+                if (target == null) tagTimes.clear();
                 boolean centered = target != null && Double.isFinite(target.ty)
                         && Math.abs(target.tx) <= RobotConstants.AIM_TOLERANCE_DEG;
                 if (now.a && !prev.a && centered) {
@@ -103,7 +105,10 @@ public class LimelightDistanceTuner extends LinearOpMode {
                 if (target != null) {
                     telemetry.addData("TX / TY", "%.2f / %.2f deg | %d tags", target.tx, target.ty, target.tagCount);
                     if (target.diagonalDistanceIn > 0 && Double.isFinite(target.diagonalDistanceIn)) {
-                        telemetry.addData("Camera to cluster", "%.2f in | error %+.2f in",
+                        double corrected = TurretAimController.calibratedDistanceIn(target.diagonalDistanceIn);
+                        telemetry.addData("Corrected distance", "%.2f in | error %+.2f in",
+                                corrected, corrected - measured);
+                        telemetry.addData("Raw distance", "%.2f in | error %+.2f in",
                                 target.diagonalDistanceIn, target.diagonalDistanceIn - measured);
                     }
                 }
