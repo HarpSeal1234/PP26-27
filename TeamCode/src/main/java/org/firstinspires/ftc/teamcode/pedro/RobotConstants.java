@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
 public final class RobotConstants {
     private RobotConstants() {}
@@ -81,7 +82,29 @@ public final class RobotConstants {
     public static final double AUTO_FLOWER_UP_POSITION = 0.88;
     public static final double AUTO_FLOWER_DOWN_POSITION = 0.335;
 
+
+    public static final PIDFCoefficients AUTO_MAIN_FLYWHEEL_PIDF =
+            new PIDFCoefficients(MAIN_SHOOTER_P, MAIN_SHOOTER_I, MAIN_SHOOTER_D, MAIN_SHOOTER_F);
+    public static final PIDFCoefficients AUTO_TOP_FLYWHEEL_PIDF =
+            new PIDFCoefficients(TOP_SHOOTER_P, TOP_SHOOTER_I, TOP_SHOOTER_D, TOP_SHOOTER_F);
+
+    public static final double AUTO_FLOWER_UP_POSITION = 0.88;
+    public static final double AUTO_FLOWER_DOWN_POSITION = 0.335;
+
     // TeleOp Constants
+    public static final double TELEOP_MAIN_SHOOTER_P = 4.0;
+    public static final double TELEOP_MAIN_SHOOTER_I = 0.05;
+    public static final double TELEOP_MAIN_SHOOTER_D = 0.00;
+    public static final double TELEOP_MAIN_SHOOTER_F = 14.0;
+
+    public static final double TELEOP_TOP_SHOOTER_P = 1.7;
+    public static final double TELEOP_TOP_SHOOTER_I = 0.10;
+    public static final double TELEOP_TOP_SHOOTER_D = 0.00;
+    public static final double TELEOP_TOP_SHOOTER_F = 13.65;
+
+    public static final double TELEOP_MAIN_SHOOTER_PRESET = 980.0;
+    public static final double TELEOP_TOP_SHOOTER_PRESET = 1050.0;
+
     public static final double TELEOP_FLOWER_UP_POSITION = 0.88;
     public static final double TELEOP_FLOWER_DOWN_POSITION = 0.335;
     public static final double TELEOP_SHOOTER_VELOCITY_STEP = 10.0;
@@ -93,6 +116,11 @@ public final class RobotConstants {
     public static final double TELEOP_INTAKE_JAM_RECOVERY_VELOCITY = 400.0;
     public static final double TELEOP_INTAKE_JAM_CONFIRM_MS = 50.0;
     public static final double TELEOP_TURRET_POSITION_STEP = 0.001;
+
+    // Spin Control: 72 mm flywheel (1:1) vs. 17 mm roller (3:1 overdrive)
+    // Matched surface speed ratio = 72 / (17 * 3) = 1.412
+    public static final double TOP_ROLLER_RPM_OFFSET = 0.0;
+    public static final double TOP_ROLLER_RPM_RATIO = 1.412;
 
     // Shared 1:1 flywheel distance-to-RPM curve.
     public static final double BASE_SHOOTER_RPM = 2200.0;

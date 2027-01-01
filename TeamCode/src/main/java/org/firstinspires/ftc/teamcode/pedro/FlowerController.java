@@ -1,9 +1,6 @@
 
 package org.firstinspires.ftc.teamcode.pedro;
 
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.FLOWER_DOWN;
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.FLOWER_UP;
-
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 

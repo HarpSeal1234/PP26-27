@@ -96,13 +96,14 @@ public class BiobuzzTurretShooterOpMode extends LinearOpMode {
                 }
                 telemetry.addData("Turret Angle (deg)", "%.1f", aim.turretAngleDeg);
                 telemetry.addData("Flywheel target (RPM)", "%.0f", shooter.getTargetRpm());
-                telemetry.addData("Motor RPM (shooterMain / shooterTop)", "%.0f / %.0f",
-                        shooter.getCurrentMainRpm(), shooter.getCurrentSecondRpm());
+                telemetry.addData("Motor RPM (shooterMain / shooterTop)", "%.0f / %.0f", shooter.getCurrentMainRpm(), shooter.getCurrentSecondRpm());
+
                 telemetry.update();
                 idle();
             }
         } finally {
             shooter.stop();
+            intake.stop();
             turret.stop();
         }
     }

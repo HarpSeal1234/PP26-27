@@ -7,9 +7,14 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 public class TurretAimController {
+    private static final long DISTANCE_TAG_STABILITY_NANOS = 150_000_000L;
+    private final Map<Integer, Long> tagFirstSeenNanos = new HashMap<>();
     public enum AllianceTarget {
         RED_HIVES,   // IDs 30-33 & 34-37
         BLUE_HIVES   // IDs 38-41 & 42-45
@@ -22,6 +27,7 @@ public class TurretAimController {
         public final boolean aligned;
         public final String clusterName;
         public final int visibleTagCount;
+        public final String visibleTagIds;
         public final double centerTxDeg;
         public final double centerTyDeg;
         public final double distanceIn;      // Straight-line diagonal distance (camera to cluster center)
@@ -29,7 +35,8 @@ public class TurretAimController {
         public final double servoPosition;
 
         AimStatus(String statusText, boolean connected, boolean hasTarget, boolean aligned,
-                  String clusterName, int visibleTagCount, double centerTxDeg, double centerTyDeg,
+                  String clusterName, int visibleTagCount, String visibleTagIds,
+                  double centerTxDeg, double centerTyDeg,
                   double distanceIn, double turretAngleDeg, double servoPosition) {
             this.statusText = statusText;
             this.connected = connected;
@@ -37,6 +44,7 @@ public class TurretAimController {
             this.aligned = aligned;
             this.clusterName = clusterName;
             this.visibleTagCount = visibleTagCount;
+            this.visibleTagIds = visibleTagIds;
             this.centerTxDeg = centerTxDeg;
             this.centerTyDeg = centerTyDeg;
             this.distanceIn = distanceIn;
@@ -48,13 +56,15 @@ public class TurretAimController {
     static class ClusterTarget {
         final String name;
         final int tagCount;
+        final String tagIds;
         final double tx;
         final double ty;
         final double diagonalDistanceIn;
 
-        ClusterTarget(String name, int tagCount, double tx, double ty, double diagonalDistanceIn) {
+        ClusterTarget(String name, int tagCount, String tagIds, double tx, double ty, double diagonalDistanceIn) {
             this.name = name;
             this.tagCount = tagCount;
+            this.tagIds = tagIds;
             this.tx = tx;
             this.ty = ty;
             this.diagonalDistanceIn = diagonalDistanceIn;
@@ -69,6 +79,15 @@ public class TurretAimController {
     private double lastCameraTimestamp = Double.NaN;
     private long frameFirstSeenNanos = 0L;
     private long lastServoUpdateNanos = 0L;
+    private static final long TURN_VISION_SETTLE_NANOS = 80_000_000L;
+    private double lastChassisHeadingDeg = Double.NaN;
+    private double lastPivotX = Double.NaN;
+    private double lastPivotY = Double.NaN;
+    private double hiveX = Double.NaN;
+    private double hiveY = Double.NaN;
+    private boolean hivePositionFromMap;
+    private long lastChassisTurnNanos;
+    private boolean headingLockAcquired;
     private double prevTx = Double.NaN;
     private String prevClusterName = "";
 
@@ -81,7 +100,7 @@ public class TurretAimController {
 
         centerTurret();
         this.latestStatus = new AimStatus(
-                "INITIALIZED", false, false, false, "", 0,
+                "INITIALIZED", false, false, false, "", 0, "[]",
                 0.0, 0.0, -1.0, 0.0, turretPos
         );
     }
@@ -100,6 +119,8 @@ public class TurretAimController {
         this.allianceTarget = allianceTarget;
         this.prevTx = Double.NaN;
         this.prevClusterName = "";
+        clearMotionLock();
+        tagFirstSeenNanos.clear();
     }
 
     public void centerTurret() {
@@ -107,6 +128,18 @@ public class TurretAimController {
     }
 
     public void setTurretAngleDeg(double angleDeg) {
+        clearMotionLock();
+        applyTurretAngleDeg(angleDeg);
+    }
+
+    private void clearMotionLock() {
+        headingLockAcquired = false;
+        hiveX = Double.NaN;
+        hiveY = Double.NaN;
+        hivePositionFromMap = false;
+    }
+
+    private void applyTurretAngleDeg(double angleDeg) {
         double targetPos = RobotConstants.SERVO_FORWARD_0_POS + (angleDeg * RobotConstants.POS_PER_DEGREE);
         turretPos = clamp(targetPos, RobotConstants.SERVO_LEFT_180_POS, RobotConstants.SERVO_RIGHT_180_POS);
         turretServo.setPosition(turretPos);
@@ -124,10 +157,12 @@ public class TurretAimController {
     /** Read vision even when the driver has manual control of the turret. */
     AimStatus update(boolean autoAim) {
         if (!autoAim) prevTx = Double.NaN;
+
         LLResult result = limelight.getLatestResult();
         boolean connected = limelight.isConnected();
 
         long nowNanos = System.nanoTime();
+        boolean waitingForTurnFrame = compensateChassisMotion(pivotX, pivotY, chassisHeadingDeg, nowNanos);
         double cameraTimestamp = (result == null) ? Double.NaN : result.getTimestamp();
         boolean hasTimestamp = Double.isFinite(cameraTimestamp);
         boolean newFrame = hasTimestamp && (cameraTimestamp != lastCameraTimestamp);
@@ -140,21 +175,22 @@ public class TurretAimController {
 
         if (result == null) {
             latestStatus = new AimStatus("WAITING FOR LIMELIGHT", connected, false, false,
-                    "", 0, 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
+                    "", 0, "[]", 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
             return latestStatus;
         }
 
         if (result.getPipelineIndex() != RobotConstants.APRILTAG_PIPELINE) {
             latestStatus = new AimStatus("WAITING FOR PIPELINE " + RobotConstants.APRILTAG_PIPELINE,
-                    connected, false, false, "", 0, 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
+                    connected, false, false, "", 0, "[]", 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
             return latestStatus;
         }
 
         if (!hasTimestamp
                 || result.getStaleness() >= RobotConstants.MAX_FRAME_AGE_MS
                 || (nowNanos - frameFirstSeenNanos) >= RobotConstants.MAX_FRAME_AGE_MS * 1_000_000L) {
+            tagFirstSeenNanos.clear();
             latestStatus = new AimStatus("STALE FRAME", connected, false, false,
-                    "", 0, 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
+                    "", 0, "[]", 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
             return latestStatus;
         }
 
@@ -162,19 +198,26 @@ public class TurretAimController {
         if (target == null) {
             prevTx = Double.NaN;
             prevClusterName = "";
-            latestStatus = new AimStatus("NO HIVE CLUSTER IN VIEW", connected, false, false,
-                    "", 0, 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
+            String status = "NO HIVE CLUSTER IN VIEW";
+            if (headingLockAcquired && Double.isFinite(chassisHeadingDeg)) {
+                if (hivePositionFromMap) {
+                    status = "AIMING AT MAPPED HIVE";
+                } else {
+                    status = Double.isFinite(hiveX) ? "TRACKING LAST HIVE POSITION" : "HOLDING LAST HIVE DIRECTION";
+                }
+            }
+            latestStatus = new AimStatus(status, connected, false, false,
+                    "", 0, "[]", 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
             return latestStatus;
         }
 
         if (!Double.isFinite(target.tx) || !Double.isFinite(target.ty)) {
             latestStatus = new AimStatus("INVALID TARGET ANGLES", connected, false, false,
-                    target.name, target.tagCount, 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
+                    target.name, target.tagCount, target.tagIds, 0.0, 0.0, -1.0, currentAngleDeg, turretPos);
             return latestStatus;
         }
 
-        boolean readyToUpdateServo = autoAim && newFrame
-                && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
+        boolean readyToUpdateServo = autoAim && newFrame && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
 
         if (readyToUpdateServo) {
             if (Math.abs(target.tx) > RobotConstants.DEADBAND_DEG) {
@@ -195,12 +238,12 @@ public class TurretAimController {
         }
 
         currentAngleDeg = (turretPos - RobotConstants.SERVO_FORWARD_0_POS) / RobotConstants.POS_PER_DEGREE;
-        boolean aligned = Math.abs(target.tx) <= RobotConstants.AIM_TOLERANCE_DEG;
-        String statusText = aligned ? "ALIGNED" : "TRACKING";
+        boolean aligned = !waitingForTurnFrame && Math.abs(target.tx) <= RobotConstants.AIM_TOLERANCE_DEG;
+        String statusText = waitingForTurnFrame ? "COMPENSATING CHASSIS MOTION" : aligned ? "ALIGNED" : "TRACKING";
 
         latestStatus = new AimStatus(
                 statusText, connected, true, aligned,
-                target.name, target.tagCount, target.tx, target.ty,
+                target.name, target.tagCount, target.tagIds, target.tx, target.ty,
                 target.diagonalDistanceIn, currentAngleDeg, turretPos
         );
         return latestStatus;
@@ -229,6 +272,7 @@ public class TurretAimController {
         }
 
         if (hive1Tags.isEmpty() && hive2Tags.isEmpty()) {
+            tagFirstSeenNanos.clear();
             return null;
         }
 
@@ -239,16 +283,30 @@ public class TurretAimController {
         }
     }
 
-    private static ClusterTarget buildRowCenteredCluster(
+    private ClusterTarget buildRowCenteredCluster(
             String name, List<LLResultTypes.FiducialResult> tags, int baseId) {
         double sumRawTx = 0.0;
         double sumRawTy = 0.0;
+        double sumStableTy = 0.0;
+        int stableTagCount = 0;
         double sumTagOffsetX = 0.0;
+        List<Integer> tagIds = new ArrayList<>(tags.size());
 
         for (LLResultTypes.FiducialResult tag : tags) {
             sumRawTx += tag.getTargetXDegrees();
-            sumRawTy += tag.getTargetYDegrees();
-            sumTagOffsetX += getRowOffsetFromCenterInches(tag.getFiducialId() - baseId);
+            double tagTy = tag.getTargetYDegrees();
+            sumRawTy += tagTy;
+            int tagId = tag.getFiducialId();
+            Long firstSeen = tagFirstSeenNanos.get(tagId);
+            if (firstSeen == null) {
+                tagFirstSeenNanos.put(tagId, frameFirstSeenNanos);
+            } else if (frameFirstSeenNanos - firstSeen >= DISTANCE_TAG_STABILITY_NANOS
+                    && Double.isFinite(tagTy)) {
+                sumStableTy += tagTy;
+                stableTagCount++;
+            }
+            tagIds.add(tagId);
+            sumTagOffsetX += getRowOffsetFromCenterInches(baseId, tagId - baseId);
         }
         int count = tags.size();
         double avgRawTx = sumRawTx / count;
@@ -263,9 +321,25 @@ public class TurretAimController {
             double xCorrectionDeg = Math.toDegrees(Math.atan2(-avgTagOffsetXIn, floorDistIn));
             centerTx = avgRawTx + xCorrectionDeg;
         }
-        return new ClusterTarget(name, count, centerTx, avgRawTy, diagonalDistIn);
+        tagFirstSeenNanos.keySet().retainAll(tagIds);
+        Collections.sort(tagIds);
+        double distanceTy = stableTagCount > 0 ? sumStableTy / stableTagCount : avgRawTy;
+        double distanceIn = stableTagCount > 0 ? estimateDiagonalDistanceFromTy(distanceTy) : -1.0;
+        return new ClusterTarget(name, count, tagIds.toString(), centerTx, distanceTy, distanceIn);
     }
-    private static double getRowOffsetFromCenterInches(int indexInRow) {
+    private static double getRowOffsetFromCenterInches(int baseId, int indexInRow) {
+        if (baseId == 30) {
+            // 3.25 in tags with edge gaps of 0.5, 2.2, and 0.5 in.
+            double innerOffsetIn = (3.25 + 2.2) / 2.0;
+            double outerOffsetIn = innerOffsetIn + 3.25 + 0.5;
+            switch (indexInRow) {
+                case 0: return -outerOffsetIn;
+                case 1: return -innerOffsetIn;
+                case 2: return innerOffsetIn;
+                case 3: return outerOffsetIn;
+                default: return 0.0;
+            }
+        }
         switch (indexInRow) {
             case 0: return -1.5 * RobotConstants.TAG_SPACING_IN;
             case 1: return -0.5 * RobotConstants.TAG_SPACING_IN;
