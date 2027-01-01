@@ -1,3 +1,4 @@
+/*
 package org.firstinspires.ftc.teamcode.pedro;
 
 import com.qualcomm.robotcore.eventloop.opmode.Disabled;
@@ -9,3 +10,4 @@ public class BiobuzzBlueTele extends BiobuzzTele {
         super(TurretAimController.AllianceTarget.BLUE_HIVES);
     }
 }
+*/
