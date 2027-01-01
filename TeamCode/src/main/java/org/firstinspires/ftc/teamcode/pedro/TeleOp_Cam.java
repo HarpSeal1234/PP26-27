@@ -1,27 +1,16 @@
 
 package org.firstinspires.ftc.teamcode.pedro;
 
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheel2PIDF;
-import static org.firstinspires.ftc.teamcode.pedro.OrcaConstants.flywheelPIDF;
-
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
-
 @TeleOp(name = "TeleOp Cam Red", group = "Linear OpMode")
 public class TeleOp_Cam extends LinearOpMode {
-
-//    public PIDFCoefficients flywheelPIDF =
-//            new PIDFCoefficients(1.8, 0.1, 0.5, 13.65);
-//    public PIDFCoefficients flywheel2PIDF =
-//            new PIDFCoefficients(7.25, 0.05, 0, 16.3);
 
     public DcMotor rf = null;
     public DcMotor rb = null;
@@ -32,14 +21,9 @@ public class TeleOp_Cam extends LinearOpMode {
     public DcMotor intake2 = null;
 
     public Servo flower = null;
-    public DcMotorEx shooterMain = null;
-    public DcMotorEx shooterTop = null;
     public Servo turretS = null;
 
     double turretSPos = 0.5;
-
-    public double velocity = 0;
-    public double velocity2 = 0;
 
     double flowerDownPos = 0.31;
     double flowerUpPos = 0.9;
@@ -96,17 +80,7 @@ public class TeleOp_Cam extends LinearOpMode {
         flower = hardwareMap.get(Servo.class, "flower");
         flower.setPosition(flowerUpPos);
 
-        shooterMain = hardwareMap.get(DcMotorEx.class, "shooterMain");
-        shooterMain.setDirection(DcMotorEx.Direction.REVERSE);
-        shooterMain.setPIDFCoefficients(
-                DcMotor.RunMode.RUN_USING_ENCODER, flywheelPIDF);
-        shooterMain.setVelocity(0);
-
-        shooterTop = hardwareMap.get(DcMotorEx.class, "shooterTop");
-        shooterTop.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterTop.setPIDFCoefficients(
-                DcMotor.RunMode.RUN_USING_ENCODER, flywheel2PIDF);
-        shooterTop.setVelocity(0);
+        ShooterController shooter = new ShooterController(hardwareMap);
 
         turretS = hardwareMap.get(Servo.class, "turretS");
         turretS.setPosition(turretSPos);
@@ -127,29 +101,23 @@ public class TeleOp_Cam extends LinearOpMode {
         aimController.start();
         noTargetTimer.reset();
 
+        double targetTicks = 0;
         while (opModeIsActive()) {
 
             intake1Vel = intake1.getVelocity();
 
             // SHOOTER CONTROLS
             if (gamepad2.dpad_left) {
-                velocity = 1180;
-                velocity2 = 1230;
+                targetTicks = 1180;
             } else if (gamepad2.dpad_right) {
-                velocity = 0;
-                velocity2 = 0;
-            } else if (gamepad2.dpad_up) {
-                velocity = velocity + 1;
-            } else if (gamepad2.dpad_down) {
-                velocity = velocity - 1;
-            } else if (gamepad2.a) {
-                velocity2 = velocity2 + 1;
-            }else if (gamepad2.b) {
-                velocity2 = velocity2 - 1;
+                targetTicks = 0;
+            } else if (gamepad2.dpad_up || gamepad2.a) {
+                targetTicks += 1;
+            } else if (gamepad2.dpad_down || gamepad2.b) {
+                targetTicks -= 1;
             }
-
-            shooterMain.setVelocity(velocity);
-            shooterTop.setVelocity(velocity2);
+            shooter.updateTicksPerSecond(targetTicks);
+            targetTicks = shooter.getTargetTicks();
 
             // INTAKE 1 CONTROLS
             if (gamepad1.right_bumper) {
@@ -283,12 +251,13 @@ public class TeleOp_Cam extends LinearOpMode {
             telemetry.addData("Distance (in)", aimStatus.distanceIn);
             telemetry.addData("Turret Angle", aimStatus.turretAngleDeg);
             telemetry.addData("Turret Servo", aimStatus.servoPosition);
-            telemetry.addData("velocity", shooterMain.getVelocity());
-            telemetry.addData("velocity2", shooterTop.getVelocity());
+            telemetry.addData("Flywheel target/main/top (ticks/s)", "%.0f / %.0f / %.0f",
+                    targetTicks, shooter.getMainTicks(), shooter.getSecondTicks());
             telemetry.update();
         }
 
         // NEW: Stop Limelight when TeleOp ends
+        shooter.stop();
         aimController.stop();
     }
 }

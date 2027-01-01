@@ -20,12 +20,6 @@ public class ShooterCommands {
                 .setDone(() -> true);
     }
 
-   /* public Command spinUp(double velocity) {
-        return Command.build()
-                .setStart(() -> shooter.spinUp())
-                .setDone(() -> true);
-    }*/
-
     public Command raiseFlower() {
         return Command.build()
                 .setStart(() -> shooter.raiseFlower())
@@ -50,25 +44,23 @@ public class ShooterCommands {
                 .setDone(() -> true);
     }
 
-    public Command spinUp(double mainVelocity, double topVelocity) {
-        return spinUp(mainVelocity, topVelocity, DEFAULT_SPINUP_TIMEOUT_SECONDS);
+    public Command spinUp(double ticksPerSecond) {
+        return spinUp(ticksPerSecond, DEFAULT_SPINUP_TIMEOUT_SECONDS);
     }
 
-    public Command spinUp(double mainVelocity, double topVelocity, double timeoutSeconds) {
+    public Command spinUp(double ticksPerSecond, double timeoutSeconds) {
         long timeoutNanos = (long) (timeoutSeconds * 1_000_000_000L);
         long[] spinStartTime = new long[1];
-
         return Command.build()
                 .setStart(() -> {
                     spinStartTime[0] = System.nanoTime();
-                    shooter.setMainVelocity(mainVelocity);
-                    shooter.setTopVelocity(topVelocity);
+                    shooter.flywheel.updateTicksPerSecond(ticksPerSecond);
                 })
-                .setDone(() ->
-                        (Math.abs(shooter.shooterMain.getVelocity() - mainVelocity) < 50 &&
-                                Math.abs(shooter.shooterTop.getVelocity() - topVelocity) < 75)
-                                || (System.nanoTime() - spinStartTime[0] >= timeoutNanos)
-                );
+                .setDone(() -> {
+                    shooter.flywheel.refreshFeedback();
+                    return shooter.flywheel.isAtSpeed()
+                            || System.nanoTime() - spinStartTime[0] >= timeoutNanos;
+                });
     }
 
     public Command wait(double seconds) {

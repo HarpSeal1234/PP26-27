@@ -5,9 +5,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
@@ -23,31 +21,7 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
     public DcMotor intake2 = null;
 
     public Servo flower = null;
-    public DcMotorEx shooterMain = null;
-    public DcMotorEx shooterTop = null;
     public Servo turretS = null;
-
-    private VoltageSensor battery;
-
-    // ==========================================
-    // FLYWHEEL GAINS
-    // Transfer the final tuned values from the tuner here.
-    // ==========================================
-
-    private static final double MAIN_KV = 0.005375;
-    private static final double MAIN_KP = 0.000600;
-    private static final double MAIN_KS = 0.2;
-
-    private static final double BACK_KV = 0.00575;
-    private static final double BACK_KP = 0.0002;
-    private static final double BACK_KS = 0.15;
-
-    // ==========================================
-    // FLYWHEEL TARGETS
-    // ==========================================
-
-    public double velocity = 0;
-    public double velocity2 = 0   ;
 
     // ==========================================
     // SERVO POSITIONS
@@ -139,33 +113,7 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
         flower = hardwareMap.get(Servo.class, "flower");
         flower.setPosition(flowerUpPos);
 
-        // ==========================================
-        // MAIN FLYWHEEL
-        // ==========================================
-
-        shooterMain = hardwareMap.get(DcMotorEx.class, "shooterMain");
-
-        shooterMain.setDirection(DcMotorEx.Direction.REVERSE);
-        shooterMain.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooterMain.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        shooterMain.setPower(0);
-
-        // ==========================================
-        // BACK FLYWHEEL
-        // ==========================================
-
-        shooterTop = hardwareMap.get(DcMotorEx.class, "shooterTop");
-
-        shooterTop.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterTop.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooterTop.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        shooterTop.setPower(0);
-
-        // ==========================================
-        // BATTERY
-        // ==========================================
-
-        battery = hardwareMap.voltageSensor.iterator().next();
+        ShooterController shooter = new ShooterController(hardwareMap);
 
         // ==========================================
         // TURRET
@@ -196,6 +144,7 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
         // MAIN LOOP
         // ==========================================
 
+        double targetTicks = 0;
         while (opModeIsActive()) {
 
             // ==========================================
@@ -203,91 +152,18 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
             // ==========================================
 
             if (gamepad2.dpad_left) {
-                velocity = 980;
-                velocity2 = 1050;
+                targetTicks = 980;
             } else if (gamepad2.dpad_right) {
-                velocity = 0;
-                velocity2 = 0;
-
-            } else if (gamepad2.dpad_up) {
-                velocity += 1;
-
-            } else if (gamepad2.dpad_down) {
-                velocity -= 1;
-            } else if (gamepad2.a) {
-                velocity2 += 1;
-            } else if (gamepad2.b) {
-                velocity2 -= 1;
+                targetTicks = 0;
+            } else if (gamepad2.dpad_up || gamepad2.a) {
+                targetTicks += 1;
+            } else if (gamepad2.dpad_down || gamepad2.b) {
+                targetTicks -= 1;
             } else if (gamepad2.left_trigger > 0.2) {
-                velocity = 1050;
-                velocity2 = 1280;
+                targetTicks = 1050;
             }
-
-            velocity = Math.max(0, velocity);
-
-            // ==========================================
-            // BATTERY VOLTAGE
-            // ==========================================
-
-            double voltage = battery.getVoltage();
-
-            if (voltage < 1) {
-                voltage = 12.0;
-            }
-
-            // ==========================================
-            // MAIN FLYWHEEL CONTROLLER
-            // ==========================================
-
-            double mainActualVelocity = shooterMain.getVelocity();
-
-            double mainOutputVoltage =
-                    KpFlywheelController.calculateOutputVoltage(
-                            velocity,
-                            mainActualVelocity,
-                            MAIN_KV,
-                            MAIN_KP,
-                            MAIN_KS
-                    );
-
-            double mainPower =
-                    KpFlywheelController.calculatePower(
-                            velocity,
-                            mainActualVelocity,
-                            MAIN_KV,
-                            MAIN_KP,
-                            MAIN_KS,
-                            voltage
-                    );
-
-            shooterMain.setPower(mainPower);
-
-            // ==========================================
-            // BACK FLYWHEEL CONTROLLER
-            // ==========================================
-
-            double backActualVelocity = shooterTop.getVelocity();
-
-            double backOutputVoltage =
-                    KpFlywheelController.calculateOutputVoltage(
-                            velocity2,
-                            backActualVelocity,
-                            BACK_KV,
-                            BACK_KP,
-                            BACK_KS
-                    );
-
-            double backPower =
-                    KpFlywheelController.calculatePower(
-                            velocity2,
-                            backActualVelocity,
-                            BACK_KV,
-                            BACK_KP,
-                            BACK_KS,
-                            voltage
-                    );
-
-            shooterTop.setPower(backPower);
+            shooter.updateTicksPerSecond(targetTicks);
+            targetTicks = shooter.getTargetTicks();
 
             // ==========================================
             // INTAKE 1 CONTROLS
@@ -445,23 +321,9 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
 
             telemetry.addLine("========== FLYWHEELS ==========");
 
-            telemetry.addData("Main Target", velocity);
-            telemetry.addData("Main Actual", mainActualVelocity);
-            telemetry.addData("Main Error", velocity - mainActualVelocity);
-            telemetry.addData("Main Output", "%.3f V", mainOutputVoltage);
-            telemetry.addData("Main Power", "%.3f", mainPower);
-
-            telemetry.addLine("");
-
-            telemetry.addData("Back Target", velocity2);
-            telemetry.addData("Back Actual", backActualVelocity);
-            telemetry.addData("Back Error", velocity2 - backActualVelocity);
-            telemetry.addData("Back Output", "%.3f V", backOutputVoltage);
-            telemetry.addData("Back Power", "%.3f", backPower);
-
-            telemetry.addData("Battery", "%.2f V", voltage);
-
-            telemetry.addLine("");
+            telemetry.addData("Flywheel target/main/top (ticks/s)", "%.0f / %.0f / %.0f",
+                    targetTicks, shooter.getMainTicks(), shooter.getSecondTicks());
+            telemetry.addData("Battery", "%.2f V", shooter.getVoltage());
             telemetry.addData("Intake 1", intake1.getVelocity());
             telemetry.addData("Intake On?", intakeOn);
             telemetry.addData("Intake Status", intakeStatus);
@@ -480,7 +342,6 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
             telemetry.addData("Distance (in)", aimStatus.distanceIn);
             telemetry.addData("Turret Angle", aimStatus.turretAngleDeg);
             telemetry.addData("Turret Servo", aimStatus.servoPosition);
-            telemetry.addData("current 1",shooterMain.getVelocity());
 
             telemetry.update();
         }
@@ -489,10 +350,8 @@ public class UpdatedTeleOp_Cam extends LinearOpMode {
         // SHUTDOWN
         // ==========================================
 
+        shooter.stop();
         aimController.stop();
-
-        shooterMain.setPower(0);
-        shooterTop.setPower(0);
 
         intake1.setPower(0);
         intake2.setPower(0);

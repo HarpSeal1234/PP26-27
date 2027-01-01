@@ -17,13 +17,14 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
 
 
 @Autonomous(name = "Auto Blue Conditional Kp", group = "Autonomous")
 public class AutoBlueConditionalKp extends OpMode {
     private Follower follower;
-    private KpShooter kpShooter;
-    private KpShooterCommands kpShooterCommands;
+    private Shooter shooter;
+    private ShooterCommands shooterCommands;
     private TurretAimController aimController;
     private Limelight3A limelight;
 
@@ -32,8 +33,7 @@ public class AutoBlueConditionalKp extends OpMode {
     private static final double SEAM_GUARD_MARGIN = 0.006;
 
     // Matches UpdatedTeleOp_Cam gamepad2.dpad_left preset
-    private static final double SHOOT_MAIN_VELOCITY = KpShooter.DEFAULT_MAIN_VELOCITY + 50;
-    private static final double SHOOT_TOP_VELOCITY = KpShooter.DEFAULT_TOP_VELOCITY + 50.0;
+    private static final double SHOOT_TICKS_PER_SECOND = 1030;
 
     private boolean limelightConnected;
     private boolean goalDetected;
@@ -333,7 +333,7 @@ public class AutoBlueConditionalKp extends OpMode {
     }
 
     private void applyLiveTurretPosition(double targetServoPos) {
-        kpShooter.setTurretPosition(targetServoPos);
+        shooter.setTurretPosition(targetServoPos);
         if (aimController != null) {
             aimController.setTurretAngleDeg(servoPosToAngleDeg(targetServoPos));
         }
@@ -352,7 +352,7 @@ public class AutoBlueConditionalKp extends OpMode {
         return Command.build()
                 .setStart(() -> {
                     follower.follow(path);
-                    double currentServoPos = kpShooter.turretSPos;
+                    double currentServoPos = shooter.turretSPos;
                     if (currentServoPos < RobotConstants.SERVO_LEFT_180_POS
                             || currentServoPos > RobotConstants.SERVO_RIGHT_180_POS) {
                         currentServoPos = RobotConstants.SERVO_FORWARD_0_POS;
@@ -366,7 +366,7 @@ public class AutoBlueConditionalKp extends OpMode {
                 })
                 .setExecute(() -> {
                     if (forcedPreferredServoPos == null) {
-                        preferredServoPos[0] = kpShooter.turretSPos;
+                        preferredServoPos[0] = shooter.turretSPos;
                     }
                     double livePos = calculateLiveOppositeHiveServoPos(preferredServoPos[0]);
                     applyLiveTurretPosition(livePos);
@@ -389,7 +389,7 @@ public class AutoBlueConditionalKp extends OpMode {
                     startNanos[0] = System.nanoTime();
                     lastFlipNanos[0] = 0L;
                     aligned[0] = false;
-                    double livePreAim = calculateLiveOppositeHiveServoPos(kpShooter.turretSPos);
+                    double livePreAim = calculateLiveOppositeHiveServoPos(shooter.turretSPos);
                     applyLiveTurretPosition(livePreAim);
                     turretAimStatus = "AIMING";
                 })
@@ -400,7 +400,7 @@ public class AutoBlueConditionalKp extends OpMode {
                         return;
                     }
                     TurretAimController.AimStatus status = aimController.update();
-                    kpShooter.turretSPos = status.servoPosition;
+                    shooter.turretSPos = status.servoPosition;
                     turretAimStatus = status.statusText;
                     lastAimTxDeg = status.hasTarget ? status.centerTxDeg : Double.NaN;
                     lastAimClusterName = status.hasTarget ? status.clusterName : "None";
@@ -439,7 +439,7 @@ public class AutoBlueConditionalKp extends OpMode {
                     } else {
                         // No tag in view: hold the field-pose aim and preserve the current servo branch.
                         double baseAngleDeg = servoPosToAngleDeg(
-                                calculateLiveOppositeHiveServoPos(kpShooter.turretSPos)
+                                calculateLiveOppositeHiveServoPos(shooter.turretSPos)
                         );
                         applyLiveTurretPosition(angleDegToServoPosition(baseAngleDeg));
                         aligned[0] = false;
@@ -481,34 +481,34 @@ public class AutoBlueConditionalKp extends OpMode {
 
     private Command shootAtOppositeHive() {
         Command grabFlowerSequence = sequential(
-                parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), kpShooterCommands.intakeOn()),
-                kpShooterCommands.wait(0.8),
+                parallel(trackOppositeHiveDuringDrive(graboFlower(), RobotConstants.SERVO_RIGHT_180_POS), shooterCommands.intakeOn()),
+                shooterCommands.wait(0.8),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
-                kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY, 0.6),
-                kpShooterCommands.shoot(),
-                kpShooterCommands.wait(1.0)
+                shooterCommands.spinUp(SHOOT_TICKS_PER_SECOND, 0.6),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0)
         );
 
         return sequential(
                 aimTurretWithLimelight(1.4),
-                kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY, 0.6),
-                kpShooterCommands.shoot(),
-                kpShooterCommands.wait(1.0),
+                shooterCommands.spinUp(SHOOT_TICKS_PER_SECOND, 0.6),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0),
                 withTimeout(grabFlowerSequence, 2.0),
                 parallel(
                         follow(follower, park()),
-                        kpShooterCommands.setTurretPosition(RobotConstants.SERVO_FORWARD_0_POS)
+                        shooterCommands.setTurretPosition(RobotConstants.SERVO_FORWARD_0_POS)
                 )
         );
     }
 
     private Command collectGp2ThenShootOtherSide() {
         return sequential(
-                kpShooterCommands.lowerFlower(),
-                parallel(trackOppositeHiveDuringDrive(gp2_curve()), kpShooterCommands.intakeOn()),
+                shooterCommands.lowerFlower(),
+                parallel(trackOppositeHiveDuringDrive(gp2_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp2()),
-                kpShooterCommands.wait(0.8),
+                shooterCommands.wait(0.8),
                 follow(follower, gp2_2()),
                 oppositeHiveAfterGp2()
         );
@@ -516,30 +516,29 @@ public class AutoBlueConditionalKp extends OpMode {
 
     private Command autoRoutine() {
         Command gp1ThenShoot2 = sequential(
-                parallel(follow(follower, gp1_curve()), kpShooterCommands.intakeOn()),
+                parallel(follow(follower, gp1_curve()), shooterCommands.intakeOn()),
                 follow(follower, gp1()),
-                kpShooterCommands.wait(0.8),
+                shooterCommands.wait(0.8),
                 follow(follower, shoot2()),
-                kpShooterCommands.shoot(),
-                kpShooterCommands.wait(1.0),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0),
                 collectGp2ThenShootOtherSide()
         );
 
         return sequential(
-                parallel(kpShooterCommands.spinUp(SHOOT_MAIN_VELOCITY, SHOOT_TOP_VELOCITY)),
-                kpShooterCommands.shoot(),
-                kpShooterCommands.wait(1.0),
+                parallel(shooterCommands.spinUp(SHOOT_TICKS_PER_SECOND)),
+                shooterCommands.shoot(),
+                shooterCommands.wait(1.0),
                 gp1ThenShoot2
         );
     }
 
     private void updateCameraTelemetry() {
         Pose pose = follower.pose();
-        telemetry.addData("Battery (V)", "%.2f", kpShooter.getLastBatteryVoltage());
-        telemetry.addData("Main Flywheel (tgt/act/pwr)", "%.0f / %.0f / %.3f",
-                kpShooter.getTargetMainVelocity(), kpShooter.getMainVelocity(), kpShooter.getLastMainPower());
-        telemetry.addData("Back Flywheel (tgt/act/pwr)", "%.0f / %.0f / %.3f",
-                kpShooter.getTargetTopVelocity(), kpShooter.getTopVelocity(), kpShooter.getLastTopPower());
+        shooter.flywheel.refreshFeedback();
+        telemetry.addData("Flywheel target/main/top (ticks/s)", "%.0f / %.0f / %.0f",
+                shooter.flywheel.getTargetTicks(), shooter.flywheel.getMainTicks(),
+                shooter.flywheel.getSecondTicks());
         telemetry.addData("Camera status", cameraStatus);
         telemetry.addData("Limelight connected", limelightConnected);
         telemetry.addData("Camera frame valid", cameraFrameValid);
@@ -554,7 +553,7 @@ public class AutoBlueConditionalKp extends OpMode {
                 ? String.format("%.1f", limelightFloorDistanceIn) : "Unavailable");
         telemetry.addData("Turret aim status", turretAimStatus);
         telemetry.addData("Turret live pos", "%.3f (%.1f deg)",
-                kpShooter.turretSPos, servoPosToAngleDeg(kpShooter.turretSPos));
+                shooter.turretSPos, servoPosToAngleDeg(shooter.turretSPos));
         telemetry.addData("Turret aim cluster", lastAimClusterName);
         telemetry.addData("Turret TX (deg)", Double.isFinite(lastAimTxDeg)
                 ? String.format("%.2f", lastAimTxDeg) : "N/A");
@@ -571,8 +570,11 @@ public class AutoBlueConditionalKp extends OpMode {
         follower.setPose(startPose);
         follower.update();
 
-        kpShooter = new KpShooter(hardwareMap);
-        kpShooterCommands = new KpShooterCommands(kpShooter);
+        shooter = new Shooter(hardwareMap);
+        shooter.intake1.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        shooter.intake2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        shooter.stopAll();
+        shooterCommands = new ShooterCommands(shooter);
         aimController = new TurretAimController(hardwareMap, TurretAimController.AllianceTarget.BLUE_HIVES);
         limelight = hardwareMap.get(Limelight3A.class, RobotConstants.LIMELIGHT_NAME);
         aimController.start();
@@ -593,15 +595,14 @@ public class AutoBlueConditionalKp extends OpMode {
     public void loop() {
         follower.update();
         observeBlueTags();
-        kpShooter.update();
         Scheduler.execute();
         updateCameraTelemetry();
     }
 
     @Override
     public void stop() {
-        if (kpShooter != null) {
-            kpShooter.stopAll();
+        if (shooter != null) {
+            shooter.stopAll();
         }
         if (aimController != null) {
             aimController.stop();

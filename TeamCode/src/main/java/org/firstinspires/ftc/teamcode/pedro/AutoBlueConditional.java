@@ -479,14 +479,14 @@ public class AutoBlueConditional extends OpMode {
                 shooterCommands.wait(0.8),
                 trackOppositeHiveDuringDrive(graboFlower2()),
                 aimTurretWithLimelight(1.4),
-                shooterCommands.spinUp(1070, 1300, 0.6),
+                shooterCommands.spinUp(1070, 0.6),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0)
         );
 
         return sequential(
                 aimTurretWithLimelight(1.4),
-                shooterCommands.spinUp(1070, 1300, 0.6),
+                shooterCommands.spinUp(1070, 0.6),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 withTimeout(grabFlowerSequence, 2.0),
@@ -520,7 +520,7 @@ public class AutoBlueConditional extends OpMode {
         );
 
         return sequential(
-                parallel(shooterCommands.spinUp(1070, 1300)),
+                parallel(shooterCommands.spinUp(1070)),
                 shooterCommands.shoot(),
                 shooterCommands.wait(1.0),
                 gp1ThenShoot2
@@ -587,6 +587,7 @@ public class AutoBlueConditional extends OpMode {
 
     @Override
     public void stop() {
+        if (shooter != null) shooter.stopAll();
         if (aimController != null) {
             aimController.stop();
         }

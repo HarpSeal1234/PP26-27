@@ -14,12 +14,23 @@ public final class RobotConstants {
     public static final String INTAKE1_MOTOR_NAME = "intake1";
     public static final String INTAKE2_MOTOR_NAME = "intake2";
 
-    // Intake Directions & Powers
+    public static final String FRONT_LEFT_MOTOR_NAME = "lf";
+    public static final String FRONT_RIGHT_MOTOR_NAME = "rf";
+    public static final String BACK_LEFT_MOTOR_NAME = "lb";
+    public static final String BACK_RIGHT_MOTOR_NAME = "rb";
+    public static final String PINPOINT_NAME = "pinpoint";
+    public static final String FLOWER_SERVO_NAME = "flower";
+
+    // Motor Directions & Powers
+    public static final DcMotor.Direction LEFT_DRIVE_DIRECTION = DcMotor.Direction.REVERSE;
+    public static final DcMotor.Direction RIGHT_DRIVE_DIRECTION = DcMotor.Direction.FORWARD;
     public static final DcMotor.Direction INTAKE1_DIRECTION = DcMotor.Direction.REVERSE;
     public static final DcMotor.Direction INTAKE2_DIRECTION = DcMotor.Direction.REVERSE;
     public static final double INTAKE1_POWER = 1.0;
     public static final double INTAKE2_HOLD_POWER = 0.45;  // Draws ball up to ready position
     public static final double INTAKE2_FEED_POWER = 1.0;   // Pushes ball into shooter when firing
+    public static final double AUTO_INTAKE_POWER = 0.8;
+
     // Limelight Pipeline & Timing
     public static final int APRILTAG_PIPELINE = 0;
     public static final int LIMELIGHT_POLL_RATE_HZ = 100;
@@ -31,6 +42,18 @@ public final class RobotConstants {
     public static final double AIM_KP = 0.16;
     public static final double TARGET_HEIGHT_IN = 49.5;    // Height of the 4-tag row center
     public static final double TAG_SPACING_IN = 6.0;       // Center-to-center spacing between adjacent tags
+
+    public static final double RED_HIVE_X = 46.5;
+    public static final double BLUE_HIVE_X = 46.5;
+    public static final double HIVE_Y = 0.0;
+
+    public static final double AUDIENCE_SHOT_LINE_START_X = 0.0;
+    public static final double AUDIENCE_SHOT_LINE_END_X = 0.0;
+    public static final double AUDIENCE_SHOT_LINE_Y = 0.0;
+    public static final double SCORING_SHOT_LINE_START_X = 0.0;
+    public static final double SCORING_SHOT_LINE_END_X = 0.0;
+    public static final double SCORING_SHOT_LINE_Y = 0.0;
+    public static final double SHOOTING_ZONE_HALF_WIDTH_IN = 10.0;
 
     // Turret Servo Calibration
     public static final double SERVO_LEFT_180_POS = 0.04;
@@ -54,19 +77,24 @@ public final class RobotConstants {
     public static final DcMotor.Direction SHOOTER_TOP_DIRECTION = DcMotor.Direction.FORWARD;
     public static final double SHOOTER_TICKS_PER_REV = 28.0;
 
-    // Main Flywheel PIDF Gains
-    public static final double MAIN_SHOOTER_P = 8.0;
-    public static final double MAIN_SHOOTER_I = 0.0;
-    public static final double MAIN_SHOOTER_D = 0.0;
-    public static final double MAIN_SHOOTER_F = 14.37;
+    // ShooterController uses the REV velocity PIDF configured for each motor port.
+    public static final double AUTO_FLOWER_UP_POSITION = 0.88;
+    public static final double AUTO_FLOWER_DOWN_POSITION = 0.335;
 
-    // Second flywheel motor PIDF gains
-    public static final double TOP_SHOOTER_P = 8.0;
-    public static final double TOP_SHOOTER_I = 0.0;
-    public static final double TOP_SHOOTER_D = 0.0;
-    public static final double TOP_SHOOTER_F = 15.81;
+    // TeleOp Constants
+    public static final double TELEOP_FLOWER_UP_POSITION = 0.88;
+    public static final double TELEOP_FLOWER_DOWN_POSITION = 0.335;
+    public static final double TELEOP_SHOOTER_VELOCITY_STEP = 10.0;
+    public static final double TELEOP_INTAKE_FORWARD_POWER = 0.8;
+    public static final double TELEOP_INTAKE_REVERSE_TRIGGER_THRESHOLD = 0.12;
+    public static final double TELEOP_INTAKE1_REVERSE_POWER = -0.8;
+    public static final double TELEOP_INTAKE_SPINUP_VELOCITY = 800.0;
+    public static final double TELEOP_INTAKE_JAM_START_VELOCITY = 200.0;
+    public static final double TELEOP_INTAKE_JAM_RECOVERY_VELOCITY = 400.0;
+    public static final double TELEOP_INTAKE_JAM_CONFIRM_MS = 50.0;
+    public static final double TELEOP_TURRET_POSITION_STEP = 0.001;
 
-    // Distance-to-RPM curve from the previous shooter; verify with the new hood.
+    // Shared 1:1 flywheel distance-to-RPM curve.
     public static final double BASE_SHOOTER_RPM = 2200.0;
     public static final double SHOOTER_RPM_PER_INCH = 18.0;
     public static final double MIN_SHOOTER_RPM = 1800.0;

@@ -118,6 +118,12 @@ public class TurretAimController {
     }
 
     public AimStatus update() {
+        return update(true);
+    }
+
+    /** Read vision even when the driver has manual control of the turret. */
+    AimStatus update(boolean autoAim) {
+        if (!autoAim) prevTx = Double.NaN;
         LLResult result = limelight.getLatestResult();
         boolean connected = limelight.isConnected();
 
@@ -167,7 +173,7 @@ public class TurretAimController {
             return latestStatus;
         }
 
-        boolean readyToUpdateServo = newFrame
+        boolean readyToUpdateServo = autoAim && newFrame
                 && ((nowNanos - lastServoUpdateNanos) >= RobotConstants.SERVO_UPDATE_INTERVAL_MS * 1_000_000L);
 
         if (readyToUpdateServo) {
